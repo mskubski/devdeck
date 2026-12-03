@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AppError } from '@devdeck/shared';
 import { registerAction } from './index.js';
-import { saveAgentConfig } from '../config.js';
+import { saveAgentConfig, workspaceRootProblem } from '../config.js';
 import { log } from '../logger.js';
 
 /**
@@ -18,6 +18,8 @@ registerAction('agent.configure', async (ctx) => {
     throw new AppError('VALIDATION', `workspace_root muss ein absoluter Pfad sein: ${raw}`);
   }
   const root = path.resolve(raw.trim());
+  const problem = workspaceRootProblem(root);
+  if (problem) throw new AppError('VALIDATION', problem);
   try {
     fs.mkdirSync(root, { recursive: true });
   } catch (err) {

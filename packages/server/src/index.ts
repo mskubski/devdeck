@@ -236,6 +236,13 @@ const isMain =
   import.meta.url === pathToFileURL(process.argv[1]).href;
 
 if (isMain) {
+  // Ein einzelner unbehandelter Fehler (Hintergrundjob, Netzwerkfehler) darf den Server nicht beenden: protokollieren und weiterlaufen
+  process.on('unhandledRejection', (reason) => {
+    console.error('[DevDeck] Unbehandelte Promise-Ablehnung:', reason);
+  });
+  process.on('uncaughtException', (err) => {
+    console.error('[DevDeck] Unbehandelter Fehler:', err);
+  });
   startServer().catch((err) => {
     console.error('[DevDeck] Startfehler:', err);
     process.exit(1);

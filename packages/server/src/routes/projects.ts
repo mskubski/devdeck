@@ -296,6 +296,10 @@ export function projectRoutes(ctx: AppContext): Router {
       if (!isProjectRole(role)) {
         throw new AppError('VALIDATION', 'Ungültige Projektrolle');
       }
+      // Nur ein Owner (oder Admin) darf die Owner-Rolle vergeben – sonst könnte ein Maintainer das Projekt übernehmen
+      if (role === 'owner' && req.projectRole !== 'owner') {
+        throw new AppError('FORBIDDEN', 'Die Owner-Rolle darf nur ein Owner vergeben');
+      }
       const user = db.get<{ id: string }>('SELECT id FROM users WHERE email = ?', email);
       if (!user) throw new AppError('NOT_FOUND', 'Benutzer nicht gefunden');
 
@@ -333,6 +337,10 @@ export function projectRoutes(ctx: AppContext): Router {
       const userId = param(req, 'userId')!;
       const role = getProjectMembership(db, projectId, userId);
       if (!role) throw new AppError('NOT_FOUND', 'Mitgliedschaft nicht gefunden');
+      // Owner entfernen darf nur ein Owner (oder Admin), nicht ein Maintainer
+      if (role === 'owner' && req.projectRole !== 'owner') {
+        throw new AppError('FORBIDDEN', 'Einen Owner darf nur ein Owner entfernen');
+      }
 
       if (role === 'owner') {
         const owners = db.get<{ n: number }>(

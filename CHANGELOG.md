@@ -2,6 +2,16 @@
 
 ## Unreleased - 2026-10-23
 
+### Security
+- **Sicherheits-Fixes aus dem Code-Audit (Priorität 0)** (Agent 0.19.3, bitte Agents mit aktualisieren):
+  - Der Server stürzt nicht mehr ab, wenn jemand ohne Anmeldung einen WebSocket-Upgrade mit kaputtem Cookie sendet; ein fehlerhaftes Cookie gilt jetzt als „nicht angemeldet“. Zusätzlich fangen globale Handler unbehandelte Fehler ab und protokollieren sie, statt den Server zu beenden.
+  - Secrets (Vault) sind an das Projekt in der Adresse gebunden: Ein Maintainer eines Projekts kann Secrets anderer Projekte nicht mehr per ID lesen, ändern, löschen oder deren Berechtigungen/Ziele verändern.
+  - Workspaces lassen sich nur noch auf eigenen Maschinen oder Maschinen von Projektmitgliedern anlegen bzw. dorthin verschieben (Admins überall).
+  - Die Owner-Rolle vergeben oder entziehen darf nur ein Owner (oder Admin), nicht mehr ein Maintainer.
+  - Der vom Agent gemeldete Git-Zustand wird serverseitig auf feste Felder und Typen bereinigt; die Workspace-Ansicht setzt Zahlen nur noch als Zahlen in die Seite (Schutz vor eingeschleustem Script).
+  - Secrets in Monitor-Headern setzen jetzt die Berechtigung „secret.use“ voraus – beim Anlegen/Ändern und bei jeder Prüfung (ein späteres Verbot wirkt sofort).
+  - Der Agent lehnt einen vom Server gesetzten Workspace-Root ab, wenn er Laufwerks-/Dateisystem-Root, Home-Verzeichnis (oder dessen Elternordner), Zugangsdaten-Ordner wie `.ssh` oder Systemordner umfasst.
+
 ### Changed
 - **Dokumentation und Hilfe aktualisiert** (README, Anleitung, Hilfe-Seite, Umsetzungsstand): Funktionsliste um Monitoring, Remote-Desktop, Backup-Replikation, Patch-Installation und Pushen ergänzt; Projektmenü, „Doppelte bereinigen“, Sync bei abgewichenem Branch („Zusammenführen & syncen“) und Pushen beschrieben; der Pushen-Abschnitt der Hilfe steht jetzt im Kapitel „Workspaces“ statt bei den Maschinen.
 

@@ -18,7 +18,12 @@ export function parseCookies(req: Request): Record<string, string> {
     if (idx === -1) continue;
     const key = part.slice(0, idx).trim();
     const value = part.slice(idx + 1).trim();
-    if (key) out[key] = decodeURIComponent(value);
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(value);
+    } catch {
+      // Ungültige Prozent-Kodierung (z. B. "%E0%A4%A"): Cookie wie nicht vorhanden behandeln, nie werfen
+    }
   }
   return out;
 }
