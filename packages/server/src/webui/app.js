@@ -2,6 +2,7 @@
 import { api, get, state } from './lib/api.js';
 import { $, esc, toast } from './lib/ui.js';
 import { icon } from './lib/icons.js';
+import { renderDashboard } from './views/dashboard.js';
 import { renderProjects } from './views/projects.js';
 import { renderProjectDetail } from './views/projectDetail.js';
 import { renderMachines } from './views/machines.js';
@@ -14,6 +15,7 @@ import { renderHelp } from './views/help.js';
 import { renderMonitoring } from './views/monitoring.js';
 
 const NAV = [
+  { hash: '#/dashboard', icon: 'dashboard', label: 'Dashboard', match: (h) => h.startsWith('#/dashboard') },
   { hash: '#/projects', icon: 'folder', label: 'Projekte', match: (h) => h.startsWith('#/projects') },
   { hash: '#/machines', icon: 'monitor', label: 'Maschinen', match: (h) => h.startsWith('#/machines') },
   { hash: '#/monitoring', icon: 'activity', label: 'Monitoring', match: (h) => h.startsWith('#/monitoring') },
@@ -56,7 +58,7 @@ function initTheme() {
 }
 
 function renderNav() {
-  const hash = location.hash || '#/projects';
+  const hash = location.hash || '#/dashboard';
   const items = NAV.filter((n) => !n.adminOnly || state.user?.system_role === 'admin');
   $('#nav').innerHTML = items.map((n) => `
     <a class="nav-item ${n.match(hash) ? 'active' : ''}" href="${n.hash}">
@@ -105,7 +107,7 @@ document.addEventListener('click', () => $('#sec-alert-pop')?.classList.add('hid
 document.addEventListener('devdeck:patches-changed', () => void refreshSecurityAlert());
 setInterval(() => void refreshSecurityAlert(), 2 * 60_000);
 
-function setBreadcrumb(current, parent, parentHref = '#/projects') {
+function setBreadcrumb(current, parent, parentHref = '#/projects') { // Hrefs der Detailseiten bleiben bei den Listen
   $('#breadcrumb').innerHTML = parent
     ? `<a class="link muted-crumb" href="${parentHref}">${esc(parent)}</a><span class="sep">/</span>${esc(current)}`
     : esc(current);
@@ -144,13 +146,17 @@ async function boot() {
 async function route() {
   if (!state.user) return showLogin();
   renderNav();
-  const hash = (location.hash || '#/projects').replace(/^#\//, '');
+  const hash = (location.hash || '#/dashboard').replace(/^#\//, '');
   const [path, query] = hash.split('?');
   const content = $('#content');
   setBreadcrumb(NAV.find((n) => n.match(`#/${path}`))?.label ?? 'DevDeck');
   content.innerHTML = '<div class="stack"><div class="skeleton" style="width:40%"></div><div class="skeleton" style="width:90%"></div><div class="skeleton" style="width:70%"></div></div>';
   try {
-    if (path.startsWith('projects/')) {
+    if (path === '' || path.startsWith('dashboard')) {
+      await renderDashboard(content);
+    } else if (path === 'projects') {
+      await renderProjects(content);
+    } else if (path.startsWith('projects/')) {
       await renderProjectDetail(content, path.slice('projects/'.length) + (query ? `?${query}` : ''), setBreadcrumb);
     } else if (path.startsWith('machines/')) {
       await renderMachineDetail(content, path.slice('machines/'.length) + (query ? `?${query}` : ''), setBreadcrumb);
@@ -188,7 +194,7 @@ $('#loginform').addEventListener('submit', async (e) => {
     const me = await api('/api/auth/me');
     state.memberships = me.memberships;
     showApp();
-    location.hash = '#/projects';
+    location.hash = '#/dashboard';
     renderNav();
     route();
   } catch (err) {
