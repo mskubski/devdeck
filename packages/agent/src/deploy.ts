@@ -4,6 +4,7 @@ import { AppError } from '@devdeck/shared';
 import { gitStatus } from './git.js';
 import { fastForwardToTarget, rollbackMove, type GitMove } from './updateGit.js';
 import { loadManifest, type DeployConfig } from './manifest.js';
+import { checkInstallCommand, installEnv } from './commandPolicy.js';
 
 const exec = promisify(execFile);
 
@@ -31,8 +32,10 @@ export const realDeps: DeployDeps = {
     return runCmd('systemctl', ['--user', ...args], process.cwd());
   },
   async run(cwd, command) {
-    const [cmd, ...args] = command.split(/\s+/);
-    return runCmd(cmd!, args, cwd, 15 * 60_000);
+    // Nur Befehle der Allowlist (runDeploy prüft vorab; hier erneut als Sicherung), mit bereinigter Umgebung
+    const check = checkInstallCommand(command);
+    if (!check.allowed || !check.cmd) return { code: 1, output: `Befehl nicht erlaubt: ${check.reason ?? command}` };
+    return runCmd(check.cmd, check.args ?? [], cwd, 15 * 60_000, installEnv(), process.platform === 'win32');
   },
   async httpOk(url) {
     try {
@@ -45,9 +48,9 @@ export const realDeps: DeployDeps = {
   sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
 };
 
-async function runCmd(cmd: string, args: string[], cwd: string, timeout = 60_000): Promise<CmdResult> {
+async function runCmd(cmd: string, args: string[], cwd: string, timeout = 60_000, env?: NodeJS.ProcessEnv, shell = false): Promise<CmdResult> {
   try {
-    const { stdout, stderr } = await exec(cmd, args, { cwd, timeout, windowsHide: true, maxBuffer: 10 * 1024 * 1024 });
+    const { stdout, stderr } = await exec(cmd, args, { cwd, timeout, windowsHide: true, maxBuffer: 10 * 1024 * 1024, ...(env ? { env } : {}), shell });
     return { code: 0, output: `${stdout}\n${stderr}`.trim() };
   } catch (err) {
     const e = err as { code?: number | string; stdout?: string; stderr?: string; message?: string };
@@ -130,7 +133,7 @@ export async function runDeploy(
       await rollbackMove(root, move);
       let note = `Stand ${move.before} wiederhergestellt`;
       if (config && restarted && move.before !== move.after) {
-        if (config.install) await deps.run(root, config.install);
+        if (config.install && checkInstallCommand(config.install).allowed) await deps.run(root, config.install);
         for (const s of config.services) await deps.systemctl(['restart', s.unit]);
         note += ', Dienste mit dem alten Stand neu gestartet';
       }
@@ -154,7 +157,15 @@ export async function runDeploy(
   }
   steps.push({ step: 'Manifest lesen', status: 'ok', detail: `${config.services.length} Dienst(e)` });
 
-  if (config.install) {
+  const installCheck = config.install ? checkInstallCommand(config.install) : null;
+  if (config.install && installCheck && !installCheck.allowed) {
+    // Befehl aus dem Manifest steht nicht auf der Allowlist: nicht ausführen, aber sichtbar melden
+    steps.push({
+      step: 'Installation',
+      status: 'skipped',
+      detail: `„${config.install}“ nicht automatisch ausgeführt: ${installCheck.reason ?? 'nicht erlaubt'}`,
+    });
+  } else if (config.install) {
     if (move.before === move.after) {
       steps.push({ step: 'Installation', status: 'skipped', detail: 'kein neuer Code' });
     } else {

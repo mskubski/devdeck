@@ -4,6 +4,7 @@ import path from 'node:path';
 import { AppError, agentSupportsAction, isReplicableBundleName, isSafeTransferPath, BACKUP_MANIFEST_FILE, type TransferFile } from '@devdeck/shared';
 import type { AppContext } from '../context.js';
 import type { MachineRecord } from '../auth/middleware.js';
+import { assertMachineBindable, assertSafeBackupDir } from './machineBinding.js';
 import { audit } from './audit.js';
 import { enqueueCommand } from './provisioning.js';
 
@@ -134,6 +135,7 @@ function validateDir(machine: MachineRecord, dir: unknown): string {
   if (!p.isAbsolute(dir)) throw new AppError('VALIDATION', `Der Ordner der Replik muss ein absoluter Pfad auf „${machine.name}“ sein`);
   const resolved = p.resolve(dir);
   if (p.dirname(resolved) === resolved) throw new AppError('VALIDATION', 'Das Wurzelverzeichnis ist als Ordner der Replik nicht zulässig');
+  assertSafeBackupDir(machine.platform, resolved, 'Ordner der Replik');
   return resolved;
 }
 
@@ -181,6 +183,8 @@ export function setReplica(ctx: AppContext, scope: ReplicaScope, jobId: string |
   const job = scope === 'job' ? jobBrief(ctx, jobId ?? '') : null;
   const existing = getReplica(ctx, scope, jobId);
   const machine = loadMachine(ctx, String(input.machine_id ?? existing?.machine_id ?? ''));
+  // Eine neue Maschine darf nur binden, wer sie verwenden darf (gleiche Regel wie bei Workspaces); eine bestehende Bindung bleibt unberührt
+  if (!existing || existing.machine_id !== machine.id) assertMachineBindable(ctx, machine.id, job?.project_id ?? null, { id: actor.id });
   const dir = validateDir(machine, input.target_dir ?? existing?.target_dir);
   needAgent(machine, ['backup.import', 'backup.prune']);
   if (job) {

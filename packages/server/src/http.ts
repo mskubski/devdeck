@@ -103,3 +103,11 @@ export function requireConfirmation(body: unknown): void {
 export function clientIp(req: Request): string | null {
   return req.socket.remoteAddress ?? null;
 }
+
+/**
+ * Soll das Session-Cookie `Secure` sein? Ja bei erzwungener Einstellung (DEVDECK_SECURE_COOKIES=1) oder wenn die Anfrage über https kam
+ * (`req.secure`; hinter einem Reverse-Proxy nur mit DEVDECK_TRUST_PROXY=1, dann gilt X-Forwarded-Proto).
+ */
+export function useSecureCookie(req: Request, config: { secureCookies: boolean }): boolean {
+  return config.secureCookies || req.secure === true;
+}

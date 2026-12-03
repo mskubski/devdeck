@@ -5,6 +5,7 @@ import {
   bearerToken,
   clientIp,
   parseCookies,
+  useSecureCookie,
   requireString,
 } from '../http.js';
 import type { AppContext } from '../context.js';
@@ -12,6 +13,7 @@ import { verifyPassword } from '../auth/passwords.js';
 import { createSession, revokeSession } from '../auth/sessions.js';
 import { SESSION_COOKIE, requireUser, type UserRecord } from '../auth/middleware.js';
 import { audit } from '../services/audit.js';
+import { Backoff, clip, sendRateLimited } from '../services/rateLimit.js';
 
 export function toUserDto(user: UserRecord): UserDto {
   return {
@@ -28,11 +30,25 @@ export function authRoutes(ctx: AppContext): Router {
   const { db, config } = ctx;
   const router = Router();
 
+  // Backoff je IP (großzügiger, NAT) und je Konto (strenger)
+  const ipBackoff = new Backoff({ freeAttempts: 20, baseLockMs: 5_000, maxLockMs: 15 * 60_000, windowMs: 15 * 60_000 });
+  const accountBackoff = new Backoff({ freeAttempts: 5, baseLockMs: 2_000, maxLockMs: 15 * 60_000, windowMs: 15 * 60_000 });
+
   router.post(
     '/login',
     asyncHandler(async (req, res) => {
       const email = requireString(req.body, 'email').trim().toLowerCase();
       const password = requireString(req.body, 'password');
+      if (email.length > 254) throw new AppError('VALIDATION', 'E-Mail ist zu lang');
+      if (password.length > 512) throw new AppError('VALIDATION', 'Passwort ist zu lang');
+      const ip = clientIp(req) ?? 'unknown';
+      const ipKey = `ip:${ip}`;
+      const accKey = `acc:${email}`;
+      const locked = Math.max(ipBackoff.lockedForMs(ipKey), accountBackoff.lockedForMs(accKey));
+      if (locked > 0) {
+        sendRateLimited(res, locked); // vor scrypt: gesperrte Versuche kosten keine CPU und keine Audit-Zeile
+        return;
+      }
       const user = db.get<UserRecord>(
         `SELECT id, email, password_hash, system_role, display_name, created_at, updated_at, disabled
          FROM users WHERE email = ?`,
@@ -43,14 +59,33 @@ export function authRoutes(ctx: AppContext): Router {
         !user!.disabled &&
         verifyPassword(password, user!.password_hash);
 
-      audit(db, {
-        actor_type: 'user',
-        actor_id: user?.id ?? null,
-        actor_label: email,
-        action: 'auth.login',
-        result: valid ? 'success' : 'failure',
-        ip: clientIp(req),
-      });
+      if (valid) {
+        accountBackoff.success(accKey);
+        audit(db, {
+          actor_type: 'user',
+          actor_id: user!.id,
+          actor_label: clip(email),
+          action: 'auth.login',
+          result: 'success',
+          ip: clientIp(req),
+        });
+      } else {
+        ipBackoff.fail(ipKey);
+        accountBackoff.fail(accKey);
+        // Fehlversuche aggregieren: höchstens eine Audit-Zeile je Konto und Minute
+        const suppressed = accountBackoff.auditSlot(accKey);
+        if (suppressed !== null) {
+          audit(db, {
+            actor_type: 'user',
+            actor_id: user?.id ?? null,
+            actor_label: clip(email),
+            action: 'auth.login',
+            result: 'failure',
+            detail: suppressed > 0 ? { additional_failures: suppressed } : null,
+            ip: clientIp(req),
+          });
+        }
+      }
 
       if (!valid) {
         // Kein Unterscheidungssignal zwischen „unbekannt" und „falsch".
@@ -65,7 +100,7 @@ export function authRoutes(ctx: AppContext): Router {
       res.cookie(SESSION_COOKIE, token, {
         httpOnly: true,
         sameSite: 'lax',
-        secure: config.secureCookies,
+        secure: useSecureCookie(req, config),
         path: '/',
         maxAge: config.sessionTtlMs,
       });

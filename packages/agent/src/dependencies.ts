@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { AppError } from '@devdeck/shared';
 import type { WorkspaceManifest } from './manifest.js';
+import { checkInstallCommand, installEnv } from './commandPolicy.js';
 
 const exec = promisify(execFile);
 
@@ -29,30 +30,43 @@ function shellMeta(value: string): boolean {
 
 /**
  * Dependencies lokal reproduzieren (Spezifikation §9) – nie zwischen Rechnern
- * kopiert. Installationsbefehl kommt ausschließlich aus dem Manifest und wird
- * ohne Shell als Argumentliste ausgeführt.
+ * kopiert. Der Installationsbefehl kommt aus dem Manifest, muss auf der Allowlist stehen (commandPolicy.ts) und wird
+ * ohne Shell als Argumentliste ausgeführt (npm/pnpm/yarn mit abgeschalteten Lifecycle-Skripten, bereinigte Umgebung).
+ * Steht der Befehl nicht auf der Allowlist, wird er NICHT ausgeführt: `skipped` enthält dann den Grund.
  */
 export async function installDependencies(
   workspacePath: string,
   manifest: WorkspaceManifest,
-): Promise<{ command: string; output_tail: string }> {
+): Promise<{ command: string; output_tail: string; skipped?: string }> {
   const install = manifest.package_manager?.install ?? 'npm ci';
   if (shellMeta(install)) {
     throw new AppError('MANIFEST_INVALID', 'package_manager.install enthält unzulässige Zeichen');
   }
-  const [cmd, ...args] = install.split(/\s+/);
-  if (!cmd) throw new AppError('MANIFEST_INVALID', 'package_manager.install ist leer');
+  const check = checkInstallCommand(install);
+  if (!check.allowed || !check.cmd) {
+    return {
+      command: install,
+      output_tail: '',
+      skipped: `Installationsbefehl „${install}“ wurde nicht automatisch ausgeführt: ${check.reason ?? 'nicht erlaubt'}. Bitte manuell auf der Maschine ausführen.`,
+    };
+  }
+  const cmd = check.cmd;
+  const args = check.args ?? [];
 
   const hasLock =
     fs.existsSync(path.join(workspacePath, 'package-lock.json')) ||
     fs.existsSync(path.join(workspacePath, 'yarn.lock')) ||
     fs.existsSync(path.join(workspacePath, 'pnpm-lock.yaml'));
   const effectiveCmd = cmd === 'npm' && !hasLock && args[0] === 'ci' ? 'npm' : cmd;
-  const effectiveArgs = effectiveCmd === 'npm' && !hasLock && args[0] === 'ci' ? ['install'] : args;
+  const effectiveArgs =
+    effectiveCmd === 'npm' && !hasLock && args[0] === 'ci' ? ['install', ...args.slice(1)] : args;
 
   try {
     const { stdout, stderr } = await exec(effectiveCmd, effectiveArgs, {
       cwd: workspacePath,
+      env: installEnv(),
+      // Unter Windows sind npm/pnpm/yarn .cmd-Dateien; alle Argumente sind durch die Allowlist geprüft (keine Sonderzeichen)
+      shell: process.platform === 'win32',
       timeout: 15 * 60_000,
       windowsHide: true,
       maxBuffer: 10 * 1024 * 1024,

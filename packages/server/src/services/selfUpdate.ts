@@ -15,6 +15,19 @@ interface RunResult {
   stderr: string;
 }
 
+const SECRET_ENV = /(PASSWORD|PASSWD|SECRET|TOKEN|API_?KEY|PRIVATE|CREDENTIAL|PASSPHRASE|(^|_)KEY(_|$))/i;
+
+/** Umgebung für Kindprozesse (git, npm): ohne DevDeck-Konfiguration (Admin-Passwort, Vault-Key …) und ohne Secrets/Tokens. */
+export function sanitizedEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const out: NodeJS.ProcessEnv = {};
+  for (const [k, v] of Object.entries(env)) {
+    if (v === undefined || k.startsWith('DEVDECK_') || SECRET_ENV.test(k)) continue;
+    out[k] = v;
+  }
+  out.GIT_TERMINAL_PROMPT = '0';
+  return out;
+}
+
 /** Feste Befehle ohne Nutzereingaben; Git darf nie nach Zugangsdaten fragen (würde hängen). */
 async function run(cmd: string, args: string[], cwd: string, timeoutMs = 120_000): Promise<RunResult> {
   try {
@@ -22,7 +35,7 @@ async function run(cmd: string, args: string[], cwd: string, timeoutMs = 120_000
       cwd,
       timeout: timeoutMs,
       maxBuffer: 20 * 1024 * 1024,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      env: sanitizedEnv(),
     });
     return { code: 0, stdout, stderr };
   } catch (err) {
@@ -126,7 +139,13 @@ export function startSelfUpdate(ctx: AppContext, actor: UpdateActor, options: Up
     action: 'system.update.start', target_type: 'system', result: 'success',
     detail: { agents: options.agents },
   });
-  void performUpdate(ctx, actor, options);
+  performUpdate(ctx, actor, options).catch((err) => {
+    // performUpdate fängt Fehler selbst ab; das hier ist das Netz darunter (z. B. Fehler beim Protokollieren)
+    console.error('[DevDeck] Update-Lauf abgebrochen:', err);
+    state.error = state.error ?? (err instanceof Error ? err.message : String(err));
+    state.state = 'failed';
+    state.finished_at = new Date().toISOString();
+  });
 }
 
 /** Merkt das Ergebnis für die System-Seite (überlebt den Neustart). */
@@ -214,6 +233,11 @@ async function performUpdate(ctx: AppContext, actor: UpdateActor, options: Updat
       return;
     }
 
+    if (ctx.config.requireSignedUpdates) {
+      await step('Signatur prüfen', async () =>
+        must(await git(root, ['verify-commit', remoteHash], 30_000), 'Signaturprüfung (DEVDECK_REQUIRE_SIGNED_UPDATES=1: neuester Commit nicht gültig signiert)'));
+    }
+
     await step('Datensicherung', async () => {
       const b = createSystemBackup(ctx, actor);
       if (b.status !== 'success') throw new AppError('INTERNAL', `Backup fehlgeschlagen: ${b.error ?? 'unbekannt'} – Update abgebrochen`);
@@ -227,7 +251,7 @@ async function performUpdate(ctx: AppContext, actor: UpdateActor, options: Updat
     await step('Code aktualisieren', async () => must(await git(root, ['merge', '--ff-only', `origin/${target}`]), 'git merge --ff-only'));
     state.to = (await git(root, ['rev-parse', '--short', 'HEAD'])).stdout.trim();
     await step('Abhängigkeiten installieren', async () =>
-      must(await run('npm', ['ci', '--no-audit', '--no-fund'], root, 10 * 60_000), 'npm ci'));
+      must(await run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], root, 10 * 60_000), 'npm ci'));
     await step('Bauen', async () => must(await run('npm', ['run', 'build'], root, 10 * 60_000), 'npm run build'));
 
     if (options.agents) {
@@ -258,7 +282,7 @@ async function performUpdate(ctx: AppContext, actor: UpdateActor, options: Updat
         await step('Zurücksetzen auf vorherigen Stand', async () => {
           if (beforeBranch && beforeBranch !== 'HEAD') await git(root, ['checkout', '-f', beforeBranch]);
           must(await git(root, ['reset', '--hard', beforeHash]), 'git reset');
-          await run('npm', ['ci', '--no-audit', '--no-fund'], root, 10 * 60_000);
+          await run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], root, 10 * 60_000);
           must(await run('npm', ['run', 'build'], root, 10 * 60_000), 'Neu-Bau');
         });
       } catch {

@@ -6,6 +6,7 @@ import {
   AGENT_VERSION,
   defaultConfigPath,
   defaultWorkspaceRoot,
+  insecureServerUrlProblem,
   loadAgentConfig,
   saveAgentConfig,
   setActiveConfigPath,
@@ -17,6 +18,7 @@ import { startWorker } from './worker.js';
 import { startSessionScanner } from './sessionScanner.js';
 import { startLocalApi } from './localApi.js';
 import { log, logFilePath } from './logger.js';
+import { installGracefulShutdown, installProcessGuards } from './processGuards.js';
 import { getAutostart, setAutostart, startInBackground } from './autostart.js';
 import './actions/all.js';
 import { recordRunningHead } from './actions/agentUpdate.js';
@@ -89,6 +91,14 @@ async function runEnroll(args: CliArgs): Promise<void> {
     process.exitCode = 1;
     return;
   }
+  const insecure = insecureServerUrlProblem(config.serverUrl);
+  if (insecure) {
+    console.warn(`[DevDeck Agent] WARNUNG: ${insecure.message}`);
+    if (insecure.refuse) {
+      process.exitCode = 1;
+      return;
+    }
+  }
   const name = args.name ?? process.env.DEVDECK_MACHINE_NAME ?? hostname();
   const client = new ServerClient(config);
   const result = await client.enroll(token, name);
@@ -109,8 +119,18 @@ async function runStart(args: CliArgs): Promise<void> {
     process.exitCode = 1;
     return;
   }
+  const insecure = insecureServerUrlProblem(config.serverUrl);
+  if (insecure) {
+    log.warn(insecure.message);
+    if (insecure.refuse) {
+      console.error(`[DevDeck Agent] ${insecure.message}`);
+      process.exitCode = 1;
+      return;
+    }
+  }
   setActiveConfigPath(args.configPath);
   saveAgentConfig(config, args.configPath);
+  installProcessGuards();
 
   await recordRunningHead();
   const local = startLocalApi(config);
@@ -124,14 +144,12 @@ async function runStart(args: CliArgs): Promise<void> {
       `Log: ${logFilePath()}`,
   );
 
-  const shutdown = (): void => {
+  installGracefulShutdown(async () => {
     heartbeat.stop();
     worker.stop();
     scanner.stop();
-    void local.close().then(() => process.exit(0));
-  };
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+    await local.close();
+  });
 }
 
 async function main(): Promise<void> {

@@ -2,6 +2,7 @@ import net from 'node:net';
 import { AppError } from '@devdeck/shared';
 import { VNC_PORT_MAX, VNC_PORT_MIN, chooseVncHost } from './remote.js';
 import { log } from './logger.js';
+import { insecureServerUrlProblem } from './config.js';
 
 const MAX_LIFETIME_MS = 12 * 60 * 60_000;
 const HIGH_WATER = 4 * 1024 * 1024;
@@ -32,6 +33,12 @@ export async function openTunnel(opts: TunnelOptions): Promise<{ close(): void }
   }
   if (!/^[0-9a-f-]{20,40}$/.test(opts.sessionId) || !/^[A-Za-z0-9_-]{20,80}$/.test(opts.token)) {
     throw new AppError('VALIDATION', 'Ungültige Sitzungsdaten');
+  }
+
+  const insecure = insecureServerUrlProblem(opts.serverUrl);
+  if (insecure) {
+    if (insecure.refuse) throw new AppError('FORBIDDEN', insecure.message);
+    log.warn(`Fernzugriff-Tunnel über unverschlüsseltes HTTP: ${insecure.message}`);
   }
 
   // 1) lokal verbinden und die RFB-Begrüßung abwarten (der VNC-Server spricht zuerst)

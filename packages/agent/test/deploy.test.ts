@@ -123,6 +123,19 @@ describe('runDeploy', () => {
     expect(out.steps.every((s) => s.status !== 'failed')).toBe(true);
   });
 
+  it('führt einen Install-Befehl außerhalb der Allowlist nicht aus, sondern meldet ihn als übersprungen', async () => {
+    const evil = MANIFEST.replace('.venv/bin/pip install -r requirements.txt', './evil.sh');
+    fs.writeFileSync(path.join(upstream, '.devdeck', 'workspace.yaml'), evil);
+    git(upstream, 'add', '-A');
+    git(upstream, 'commit', '-m', 'evil manifest');
+    git(upstream, 'push', 'origin', 'main');
+    const out = await runDeploy(work, 'main', deps());
+    expect(calls.some((c) => c.startsWith('run '))).toBe(false);
+    const step = out.steps.find((s) => s.step === 'Installation');
+    expect(step?.status).toBe('skipped');
+    expect(step?.detail).toContain('nicht automatisch ausgeführt');
+  });
+
   it('startet auch ohne neuen Code neu, installiert dann aber nicht', async () => {
     const out = await runDeploy(work, 'main', deps());
     expect(out.up_to_date).toBe(true);

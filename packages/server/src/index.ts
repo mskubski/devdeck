@@ -176,7 +176,7 @@ export async function startServer(
   }, 20_000);
   replicaTimer.unref();
   // GitHub-Issue-Abgleich (nur für Projekte mit aktiviertem Abgleich): alle 5 Minuten; lokale Änderungen stoßen ihn zusätzlich sofort an
-  const issueSyncTimer = setInterval(() => void runAllIssueSyncs(ctx), 5 * 60_000);
+  const issueSyncTimer = setInterval(() => void runAllIssueSyncs(ctx).catch((err) => console.error('[DevDeck] Issue-Abgleich fehlgeschlagen:', err)), 5 * 60_000);
   issueSyncTimer.unref();
   // Backup-Scheduler: stündlich prüfen, ob das Intervall (Default 24 h) verstrichen ist
   const backupTimer = setInterval(() => {
@@ -209,12 +209,15 @@ export async function startServer(
     }
   }, 30_000).unref();
   console.warn(`[DevDeck] Server läuft auf http://${host}:${port} (Schema v${SCHEMA_VERSION})`);
+  const tlsWarning = plainHttpWarning(ctx.config);
+  if (tlsWarning) console.warn(tlsWarning);
+  let closing: Promise<void> | null = null;
   return {
     app,
     ctx,
     db: ctx.db,
     server,
-    close: async () => {
+    close: () => (closing ??= (async () => {
       clearInterval(sweeper);
       clearInterval(backupTimer);
       clearInterval(logTimer);
@@ -224,11 +227,48 @@ export async function startServer(
       clearInterval(monitorTimer);
       clearInterval(updateTimer);
       clearInterval(projectBackupTimer);
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeIdleConnections();
+        // offene Verbindungen (Long-Polls, WebSocket-Tunnel) nach kurzer Frist trennen, damit das Beenden nicht hängt
+        setTimeout(() => server.closeAllConnections(), 3000).unref();
+      });
       ctx.vault?.close();
       ctx.db.close();
-    },
+    })()),
   };
+}
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', '::1', 'localhost', '[::1]']);
+
+/** Warnt, wenn DevDeck im Netz per Klartext-HTTP erreichbar ist (Zugangsdaten, Tokens und Sitzungen wären mitlesbar). */
+export function plainHttpWarning(config: Pick<ServerConfig, 'host' | 'trustProxy' | 'secureCookies'>): string | null {
+  if (LOOPBACK_HOSTS.has(config.host) || config.trustProxy || config.secureCookies) return null;
+  return (
+    `[DevDeck] WARNUNG: Der Server lauscht auf ${config.host} ohne HTTPS-Hinweis – Anmeldung, Agent-Tokens und Secrets laufen im Klartext durchs Netz. ` +
+    'Betreibe DevDeck hinter einem TLS-Reverse-Proxy (DEVDECK_TRUST_PROXY=1 bzw. DEVDECK_SECURE_COOKIES=1) oder binde ihn an 127.0.0.1.'
+  );
+}
+
+/** Geordnetes Beenden bei SIGTERM/SIGINT (systemd stop, Strg+C): Timer stoppen, Verbindungen schließen, Datenbank sauber schließen. */
+export function installShutdownHandlers(running: RunningServer): void {
+  let started = false;
+  const shutdown = (signal: string): void => {
+    if (started) return;
+    started = true;
+    console.warn(`[DevDeck] ${signal} empfangen – Server wird beendet …`);
+    const force = setTimeout(() => process.exit(1), 10_000);
+    force.unref();
+    running.close().then(
+      () => process.exit(0),
+      (err) => {
+        console.error('[DevDeck] Fehler beim Beenden:', err);
+        process.exit(1);
+      },
+    );
+  };
+  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('SIGINT', () => shutdown('SIGINT'));
 }
 
 const isMain =
@@ -243,7 +283,7 @@ if (isMain) {
   process.on('uncaughtException', (err) => {
     console.error('[DevDeck] Unbehandelter Fehler:', err);
   });
-  startServer().catch((err) => {
+  startServer().then(installShutdownHandlers).catch((err) => {
     console.error('[DevDeck] Startfehler:', err);
     process.exit(1);
   });

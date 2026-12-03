@@ -19,6 +19,7 @@ import type { AppContext } from '../context.js';
 import type { MachineRecord } from '../auth/middleware.js';
 import { audit } from './audit.js';
 import { enqueueCommand } from './provisioning.js';
+import { assertMachineBindable, assertSafeBackupDir, assertSourcePathsAllowed } from './machineBinding.js';
 import { getReplica, replicaDto, requestReplicaSync } from './backupReplicas.js';
 
 export interface JobRow {
@@ -119,6 +120,7 @@ function validateTargetDir(machine: MachineRecord, dir: unknown): string {
   if (!p.isAbsolute(dir)) throw new AppError('VALIDATION', `Der Backup-Ordner muss ein absoluter Pfad auf „${machine.name}“ sein`);
   const resolved = p.resolve(dir);
   if (p.dirname(resolved) === resolved) throw new AppError('VALIDATION', 'Das Wurzelverzeichnis ist als Backup-Ordner nicht zulässig');
+  assertSafeBackupDir(machine.platform, resolved);
   return resolved;
 }
 
@@ -139,8 +141,10 @@ function jobName(v: unknown): string {
 
 export function createJob(ctx: AppContext, projectId: string, input: JobInput, actor: Actor): JobRow {
   const machine = loadMachine(ctx, String(input.machine_id ?? ''));
+  assertMachineBindable(ctx, machine.id, projectId, actor);
   const name = jobName(input.name ?? 'Standard');
   const sources = normalizeBackupSources(input.sources);
+  assertSourcePathsAllowed(ctx, projectId, machine, sources);
   const schedule = normalizeBackupSchedule(input.schedule);
   const retention = normalizeBackupRetention(input.retention);
   const targetDir = validateTargetDir(machine, input.target_dir);
@@ -163,8 +167,10 @@ export function createJob(ctx: AppContext, projectId: string, input: JobInput, a
 export function updateJob(ctx: AppContext, projectId: string, jobId: string, input: JobInput, actor: Actor): JobRow {
   const job = getJob(ctx, projectId, jobId);
   const machine = loadMachine(ctx, input.machine_id === undefined ? job.machine_id : String(input.machine_id));
+  if (machine.id !== job.machine_id) assertMachineBindable(ctx, machine.id, projectId, actor);
   const name = input.name === undefined ? job.name : jobName(input.name);
   const sources = input.sources === undefined ? parse<BackupSource[]>(job.sources_json, []) : normalizeBackupSources(input.sources);
+  if (input.sources !== undefined || machine.id !== job.machine_id) assertSourcePathsAllowed(ctx, projectId, machine, sources);
   const schedule = input.schedule === undefined ? parse<BackupSchedule>(job.schedule_json, normalizeBackupSchedule({ mode: 'off' })) : normalizeBackupSchedule(input.schedule);
   const retention = input.retention === undefined ? parse<BackupRetention>(job.retention_json, normalizeBackupRetention({})) : normalizeBackupRetention(input.retention);
   const targetDir = input.target_dir === undefined && machine.id === job.machine_id ? job.target_dir : validateTargetDir(machine, input.target_dir ?? job.target_dir);
@@ -548,12 +554,13 @@ export function getBackupRow(ctx: AppContext, jobId: string, backupId: string): 
 }
 
 /** Maschinen, auf denen Backups liegen können: alle eingetragenen, mit Vorschlag für den Ordner. */
-export function backupMachines(ctx: AppContext, projectId: string, slug: string): Array<Record<string, unknown>> {
+export function backupMachines(ctx: AppContext, projectId: string, slug: string, user?: { id: string }): Array<Record<string, unknown>> {
   const machines = ctx.db.all<MachineRecord & { owner_email: string | null }>(
     `SELECT m.*, u.email AS owner_email FROM machines m LEFT JOIN users u ON u.id = m.owner_user_id
      WHERE m.revoked_at IS NULL ORDER BY m.name`,
   );
-  return machines.map((m) => {
+  const usable = user ? machines.filter((m) => { try { assertMachineBindable(ctx, m.id, projectId, user); return true; } catch { return false; } }) : machines;
+  return usable.map((m) => {
     const p = pathFor(m.platform);
     const workspaces = ctx.db.all<{ id: string; local_path: string }>('SELECT id, local_path FROM workspaces WHERE project_id = ? AND machine_id = ?', projectId, m.id);
     return {
@@ -603,12 +610,13 @@ async function awaitCommand(ctx: AppContext, id: string, timeoutMs: number): Pro
  *  – Datenordner (uploads, media, …) per Agent-Aktion `backup.detect` auf der gewählten Maschine,
  *  – vorhandene Backup-Ordner in der Umgebung der Workspaces.
  */
-export async function detectSources(ctx: AppContext, projectId: string, machineId: string): Promise<{
+export async function detectSources(ctx: AppContext, projectId: string, machineId: string, actor?: { id: string | null }): Promise<{
   candidates: SourceCandidate[];
   backup_dirs: Array<{ path: string; bundles: number; newest: string | null }>;
   notes: string[];
 }> {
   const machine = loadMachine(ctx, machineId);
+  if (actor) assertMachineBindable(ctx, machine.id, projectId, actor);
   const p = pathFor(machine.platform);
   const candidates: SourceCandidate[] = [];
   const notes: string[] = [];

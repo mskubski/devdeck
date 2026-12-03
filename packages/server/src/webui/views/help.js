@@ -507,7 +507,10 @@ npm run build</pre>
         <p>Sicherheitsrelevante Aktionen werden lückenlos protokolliert: Login, Machine Enrollment/Widerruf,
         Mitgliedschaftsänderungen, Secret-Anlage/-Änderung/-Anzeige, Workspace-Provisioning/-Sync, Sessions.
         Secret-<em>Werte</em> werden dabei durch einen Redaktions-Filter immer entfernt, selbst wenn sie versehentlich
-        in Detail-Daten landen würden.</p>`,
+        in Detail-Daten landen würden.</p>
+        <p>Zum Schutz gibt es ein <strong>Rate-Limit</strong> für Login und Agent-Enrollment (nach Fehlversuchen kurze Sperre, Meldung 429). Befehle aus der Manifest-Datei eines Repos laufen nur, wenn sie auf einer
+        Allowlist stehen (z. B. <code>npm ci</code>, <code>npm run build</code>); andere werden übersprungen und gemeldet. Updates installieren Abhängigkeiten ohne Skripte. Für Betrieb im Netzwerk wird
+        HTTPS (Reverse-Proxy) empfohlen; bei <code>http://</code> außerhalb von localhost warnen Server und Agent.</p>`,
     },
     {
       id: 'grenzen',

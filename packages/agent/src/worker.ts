@@ -4,6 +4,32 @@ import { ServerClient } from './client.js';
 import { getAction } from './actions/index.js';
 import { log } from './logger.js';
 
+type ResultPayload = Parameters<ServerClient['sendResult']>[1];
+
+/** Ergebnis melden; schlägt das fehl (Server kurz weg), wird mehrfach versucht und dann nur geloggt – nie ein Absturz. */
+export async function sendResultSafely(
+  client: Pick<ServerClient, 'sendResult'>,
+  commandId: string,
+  payload: ResultPayload,
+  retryDelaysMs: number[] = [1_000, 5_000, 15_000],
+): Promise<boolean> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      await client.sendResult(commandId, payload);
+      return true;
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const delay = retryDelaysMs[attempt];
+      if (delay === undefined) {
+        log.error(`Ergebnis für Befehl ${commandId} konnte nicht gemeldet werden (aufgegeben nach ${attempt + 1} Versuchen): ${message}`);
+        return false;
+      }
+      log.warn(`Ergebnis für Befehl ${commandId} nicht gemeldet (${message}) – neuer Versuch in ${Math.round(delay / 1000)} s`);
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+}
+
 /**
  * Command-Worker: holt Aufträge per Long-Poll und führt ausschließlich
  * allowlistete Aktionen aus. Fehler werden strukturiert zurückgemeldet.
@@ -20,7 +46,7 @@ export function startWorker(config: AgentConfig, options: { pollSeconds?: number
     log.info(`Befehl ${command.action}${target} empfangen [${command.id}]`);
     if (!isAgentAction(command.action)) {
       log.error(`Befehl ${command.id}: Aktion nicht erlaubt: ${command.action}`);
-      await client.sendResult(command.id, {
+      await sendResultSafely(client, command.id, {
         status: 'failed',
         error: { code: 'VALIDATION', message: `Aktion nicht erlaubt: ${command.action}` },
       });
@@ -29,7 +55,7 @@ export function startWorker(config: AgentConfig, options: { pollSeconds?: number
     const handler = getAction(command.action);
     if (!handler) {
       log.error(`Befehl ${command.id}: Aktion nicht implementiert: ${command.action}`);
-      await client.sendResult(command.id, {
+      await sendResultSafely(client, command.id, {
         status: 'failed',
         error: { code: 'INTERNAL', message: `Aktion nicht implementiert: ${command.action}` },
       });
@@ -39,12 +65,12 @@ export function startWorker(config: AgentConfig, options: { pollSeconds?: number
       const started = Date.now();
       const data = await handler({ client, payload: command.payload, config });
       log.info(`Befehl ${command.action} erfolgreich (${Date.now() - started} ms) [${command.id}]`);
-      await client.sendResult(command.id, { status: 'done', data });
+      await sendResultSafely(client, command.id, { status: 'done', data });
     } catch (err) {
       const code = (err as { code?: string }).code ?? 'INTERNAL';
       const message = err instanceof Error ? err.message : String(err);
       log.error(`Befehl ${command.action} fehlgeschlagen [${command.id}]: ${code}: ${message}`);
-      await client.sendResult(command.id, {
+      await sendResultSafely(client, command.id, {
         status: 'failed',
         error: { code, message },
       });
@@ -58,8 +84,11 @@ export function startWorker(config: AgentConfig, options: { pollSeconds?: number
         for (const command of commands) {
           if (stopped) break;
           // Große Kopien (Backup-Replikation) laufen nebenher, damit Status-Prüfungen und andere Aufträge nicht stundenlang warten
-          if (command.action === 'backup.export' || command.action === 'backup.import') void execute(command);
-          else await execute(command);
+          const run = execute(command).catch((err) => {
+            log.error(`Befehl ${command.id} unerwartet abgebrochen: ${err instanceof Error ? err.message : String(err)}`);
+          });
+          if (command.action === 'backup.export' || command.action === 'backup.import') void run;
+          else await run;
         }
       } catch (err) {
         if (stopped) break;

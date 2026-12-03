@@ -294,6 +294,11 @@ export function requireAgent(db: Database): RequestHandler {
       next(new AppError('UNAUTHORIZED', 'Agent-Token widerrufen'));
       return;
     }
+    const owner = db.get<{ disabled: number }>('SELECT disabled FROM users WHERE id = ?', machine.owner_user_id);
+    if (!owner || owner.disabled) {
+      next(new AppError('UNAUTHORIZED', 'Besitzer der Maschine ist deaktiviert'));
+      return;
+    }
     req.machine = machine;
     next();
   };

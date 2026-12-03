@@ -6,7 +6,8 @@ import {
   type EnrollRequest,
   type HeartbeatRequest,
 } from '@devdeck/shared';
-import { asyncHandler, optionalString, param, requireString } from '../http.js';
+import { asyncHandler, clientIp, optionalString, param, requireString } from '../http.js';
+import { Backoff, clip, sendRateLimited } from '../services/rateLimit.js';
 import type { AppContext } from '../context.js';
 import { requireAgent } from '../auth/middleware.js';
 import { generateToken, hashToken } from '../auth/tokens.js';
@@ -73,9 +74,18 @@ export function agentRoutes(ctx: AppContext): Router {
   const { db } = ctx;
   const router = Router();
 
+  // Backoff für Enrollment-Fehlversuche je IP (Token-Raten verhindern, Audit-Zuwachs begrenzen)
+  const enrollBackoff = new Backoff({ freeAttempts: 10, baseLockMs: 5_000, maxLockMs: 15 * 60_000, windowMs: 15 * 60_000 });
+
   router.post(
     '/enroll',
     asyncHandler(async (req, res) => {
+      const enrollKey = `ip:${clientIp(req) ?? 'unknown'}`;
+      const lockedMs = enrollBackoff.lockedForMs(enrollKey);
+      if (lockedMs > 0) {
+        sendRateLimited(res, lockedMs);
+        return;
+      }
       const body = req.body as EnrollRequest;
       const enrollmentToken = requireString(body, 'enrollment_token');
       const name = requireString(body, 'name').slice(0, 120);
@@ -96,13 +106,17 @@ export function agentRoutes(ctx: AppContext): Router {
       );
 
       const deny = (reason: string): never => {
-        audit(db, {
-          actor_type: 'agent',
-          actor_label: name,
-          action: 'machine.enroll',
-          result: 'denied',
-          detail: { reason },
-        });
+        enrollBackoff.fail(enrollKey);
+        if (enrollBackoff.auditSlot(enrollKey, 60_000, Date.now(), 5) !== null) {
+          audit(db, {
+            actor_type: 'agent',
+            actor_label: clip(name, 120),
+            action: 'machine.enroll',
+            result: 'denied',
+            detail: { reason },
+            ip: clientIp(req),
+          });
+        }
         throw new AppError('UNAUTHORIZED', `Enrollment abgelehnt: ${reason}`);
       };
 
@@ -152,6 +166,15 @@ export function agentRoutes(ctx: AppContext): Router {
   );
 
   router.use(requireAgent(db));
+
+  /** Besitzer ist Mitglied des (nicht gelöschten) Projekts oder aktiver System-Admin. */
+  function ownerMayAccessProject(ownerUserId: string, projectId: string): boolean {
+    const project = db.get<{ id: string }>('SELECT id FROM projects WHERE id = ? AND deleted_at IS NULL', projectId);
+    if (!project) return false;
+    if (getProjectMembership(db, projectId, ownerUserId)) return true;
+    const owner = db.get<{ system_role: string; disabled: number }>('SELECT system_role, disabled FROM users WHERE id = ?', ownerUserId);
+    return owner?.system_role === 'admin' && !owner.disabled;
+  }
 
   router.post(
     '/heartbeat',
@@ -222,6 +245,8 @@ export function agentRoutes(ctx: AppContext): Router {
           projectId = project?.id ?? null;
         }
         if (!projectId) continue;
+        // Nur Projekte, in denen der Maschinenbesitzer Mitglied (oder Admin) ist – kein Anhängen an fremde Projekte
+        if (!ownerMayAccessProject(machine.owner_user_id, projectId)) continue;
         const existing = db.get<{ id: string }>(
           `SELECT id FROM workspaces WHERE project_id = ? AND machine_id = ? AND local_path = ?`,
           projectId,
@@ -282,7 +307,19 @@ export function agentRoutes(ctx: AppContext): Router {
     asyncHandler(async (req, res) => {
       const machine = req.machine!;
       const wait = Number(req.query.wait ?? 25) || 0;
-      const commands = await pollCommands(db, machine.id, wait);
+      const aborter = new AbortController();
+      const onClose = () => {
+        if (!res.writableFinished) aborter.abort();
+      };
+      // res 'close' (nicht req): req feuert in neueren Node-Versionen schon nach dem Lesen des Bodys
+      res.on('close', onClose);
+      let commands;
+      try {
+        commands = await pollCommands(db, machine.id, wait, aborter.signal);
+      } finally {
+        res.off('close', onClose);
+      }
+      if (aborter.signal.aborted) return;
       if (commands.length === 0) {
         res.status(204).end();
         return;
@@ -614,6 +651,9 @@ export function agentRoutes(ctx: AppContext): Router {
     if (!ws) throw new AppError('NOT_FOUND', 'Workspace nicht gefunden');
     if (ws.machine_id !== machine.id) {
       throw new AppError('FORBIDDEN', 'Workspace gehört zu einer anderen Maschine');
+    }
+    if (!ownerMayAccessProject(machine.owner_user_id, ws.project_id)) {
+      throw new AppError('FORBIDDEN', 'Maschinenbesitzer ist kein Mitglied dieses Projekts');
     }
     return { id: ws.id, project_id: ws.project_id };
   }
