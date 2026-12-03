@@ -26,6 +26,49 @@ import { mountReplicaTransferRoutes } from './agentReplicas.js';
 import { ingestProbeResults, probesFor } from '../services/monitoring.js';
 
 /** Agent-Protokoll (pollbasiert, PLAN §11). */
+const GIT_TEXT_MAX = 300;
+
+function gitText(value: unknown, max = GIT_TEXT_MAX): string | null {
+  return typeof value === 'string' ? value.slice(0, max) : null;
+}
+
+function gitCount(value: unknown): number {
+  // nur Zahlen und Zahl-Strings; Number(objekt) kann bei manipulierten Objekten sogar eine Ausnahme werfen
+  const n = typeof value === 'number' ? value : typeof value === 'string' ? Number(value) : 0;
+  return Number.isFinite(n) ? Math.max(0, Math.min(1_000_000, Math.trunc(n))) : 0;
+}
+
+/**
+ * Git-Zustand eines Agents auf bekannte Felder mit festen Typen reduzieren.
+ * Die Web-UI zeigt diese Werte an (ahead/behind auch in Attributen) – nie ungeprüfte Strukturen speichern.
+ */
+export function sanitizeGit(raw: unknown): {
+  branch: string | null;
+  commit: string | null;
+  dirty: boolean;
+  ahead: number;
+  behind: number;
+  files: string[];
+  author: string | null;
+  committed_at: string | null;
+  message: string | null;
+} | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const g = raw as Record<string, unknown>;
+  const files = Array.isArray(g.files) ? g.files.filter((f): f is string => typeof f === 'string').slice(0, 200).map((f) => f.slice(0, 500)) : [];
+  return {
+    branch: gitText(g.branch, 200),
+    commit: gitText(g.commit, 64),
+    dirty: g.dirty === true || files.length > 0,
+    ahead: gitCount(g.ahead),
+    behind: gitCount(g.behind),
+    files,
+    author: gitText(g.author, 200),
+    committed_at: gitText(g.committed_at, 64),
+    message: gitText(g.message, 500),
+  };
+}
+
 export function agentRoutes(ctx: AppContext): Router {
   const { db } = ctx;
   const router = Router();
@@ -308,7 +351,7 @@ export function agentRoutes(ctx: AppContext): Router {
       }
 
       const body = req.body ?? {};
-      const git = body.git ?? null;
+      const git = sanitizeGit(body.git);
       const readiness = body.readiness ?? null;
       const now = new Date().toISOString();
 

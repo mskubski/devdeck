@@ -6,6 +6,9 @@ import { ENV_HELP_HTML } from '../../lib/envHelp.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Zahl aus Agent-Daten: nie ungeprüfte Werte in HTML einsetzen (Agents sind nicht voll vertrauenswürdig). */
+const num = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.trunc(Number(v))) : 0);
+
 /** Wartet auf das Ergebnis eines Agent-Auftrags (Long-Poll beim Agenten, daher bis zu ~90 s). */
 async function waitForCommand(workspaceId, commandId) {
   for (let i = 0; i < 45; i += 1) {
@@ -116,8 +119,8 @@ function showStatusDetails(w, machineName) {
     ${checks ? `<div class="table-wrap"><table><thead><tr><th>Ergebnis</th><th>Prüfpunkt</th><th>Hinweis</th></tr></thead><tbody>${checks}</tbody></table></div>`
       : '<p class="text-sm">Noch keine Prüfung vorhanden. Mit „Prüfen“ wird der Workspace gelesen (ohne zu synchronisieren).</p>'}
     ${g ? `<p class="text-sm muted">Git: Branch <span class="mono">${esc(g.branch ?? '–')}</span>
-      · ${g.dirty ? `<strong>${g.files?.length ?? '?'} lokale Änderung(en)</strong>` : 'keine lokalen Änderungen'}
-      · ${g.ahead ? `${g.ahead} nicht gepusht` : 'nichts zu pushen'} · ${g.behind ? `${g.behind} neu auf dem Remote` : 'aktuell'}
+      · ${g.dirty ? `<strong>${Array.isArray(g.files) ? g.files.length : "?"} lokale Änderung(en)</strong>` : 'keine lokalen Änderungen'}
+      · ${num(g.ahead) ? `${num(g.ahead)} nicht gepusht` : 'nichts zu pushen'} · ${num(g.behind) ? `${num(g.behind)} neu auf dem Remote` : 'aktuell'}
       ${g.message ? `<br>Letzter Commit: ${esc(g.message)}` : ''}</p>` : ''}
     <p class="text-sm muted">Bedeutung: <strong>ready</strong> = alles in Ordnung · <strong>warning</strong> = läuft, aber es gibt Hinweise ·
       <strong>blocked</strong> = eine Voraussetzung fehlt · <strong>unknown</strong> = noch nicht geprüft.</p>
@@ -194,7 +197,7 @@ export async function renderWorkspaces(el, project) {
         ${canManage ? `
           <button class="btn ghost sm" data-check="${w.id}" title="Nur prüfen (Git-Zustand, Voraussetzungen) – ändert nichts">Prüfen</button>
           <button class="btn ghost sm" data-sync="${w.id}">Sync</button>
-          ${roleAtLeast(project.role, 'maintainer') ? `<button class="btn ${w.git_state?.ahead > 0 ? '' : 'ghost'} sm" data-push="${w.id}" data-ahead="${w.git_state?.ahead ?? 0}" data-branch="${esc(w.git_state?.branch ?? w.branch ?? '')}" title="Lokale Commits nach GitHub pushen (normaler Push, nie Force)">${icon('upload', { size: 14 })}<span>Pushen${w.git_state?.ahead > 0 ? ` (${w.git_state.ahead})` : ''}</span></button>` : ''}
+          ${roleAtLeast(project.role, 'maintainer') ? `<button class="btn ${num(w.git_state?.ahead) > 0 ? '' : 'ghost'} sm" data-push="${esc(w.id)}" data-ahead="${num(w.git_state?.ahead)}" data-branch="${esc(w.git_state?.branch ?? w.branch ?? '')}" title="Lokale Commits nach GitHub pushen (normaler Push, nie Force)">${icon('upload', { size: 14 })}<span>Pushen${num(w.git_state?.ahead) > 0 ? ` (${num(w.git_state?.ahead)})` : ''}</span></button>` : ''}
           ${roleAtLeast(project.role, 'maintainer') ? `<button class="btn ghost sm" data-import="${w.id}">Importieren</button>` : ''}
           <button class="btn ghost sm" data-provision="${w.id}">Provision</button>
           ${roleAtLeast(project.role, 'maintainer') ? `<button class="btn ghost sm" data-deploy="${w.id}" data-path="${esc(w.local_path)}" title="Neuesten Stand holen und die Dienste dieses Workspaces neu starten">Deploy</button>` : ''}

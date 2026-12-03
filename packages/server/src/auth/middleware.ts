@@ -176,6 +176,34 @@ export function requireProjectRole(db: Database, min: ProjectRole): RequestHandl
   };
 }
 
+/**
+ * Darf dieser Nutzer eine Maschine in diesem Projekt verwenden (Workspace anlegen, Aufträge einreihen)?
+ * Ja, wenn er sie selbst besitzt, Admin ist oder die Maschine einem Mitglied des Projekts gehört.
+ * Verhindert, dass ein Projektmitglied Aufträge auf fremde Maschinen anderer Nutzer lenkt.
+ */
+export function assertMachineUsable(
+  db: Database,
+  machineId: string,
+  projectId: string,
+  user: { id: string; system_role: string },
+): void {
+  const machine = db.get<{ owner_user_id: string; revoked_at: string | null }>(
+    'SELECT owner_user_id, revoked_at FROM machines WHERE id = ?',
+    machineId,
+  );
+  if (!machine) throw new AppError('NOT_FOUND', 'Maschine nicht gefunden');
+  if (machine.owner_user_id === user.id || user.system_role === 'admin') return;
+  const ownerIsMember = db.get(
+    'SELECT 1 AS x FROM project_members WHERE project_id = ? AND user_id = ?',
+    projectId,
+    machine.owner_user_id,
+  );
+  if (!ownerIsMember) {
+    // gleiche Antwort wie „unbekannt“: Existenz fremder Maschinen nicht verraten
+    throw new AppError('NOT_FOUND', 'Maschine nicht gefunden');
+  }
+}
+
 /** Secret-Capability-Menge inkl. expliziter Grants/Denials (Entscheidung A13). */
 export function secretCapabilitiesFor(
   db: Database,

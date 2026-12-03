@@ -18,7 +18,7 @@ import {
   type ProbeSpec,
 } from '@devdeck/shared';
 import type { AppContext } from '../context.js';
-import type { MachineRecord } from '../auth/middleware.js';
+import { getProjectMembership, secretCapabilitiesFor, type MachineRecord } from '../auth/middleware.js';
 import { audit } from './audit.js';
 import { getReplica } from './backupReplicas.js';
 import { buildArchitecture } from './architecture/build.js';
@@ -110,6 +110,34 @@ function normalizeHeaders(raw: unknown, projectId: string | null): Array<{ name:
     if (value === undefined) throw new AppError('VALIDATION', `Header ${name}: Wert oder Secret fehlt`);
     return { name, value };
   });
+}
+
+/**
+ * Secrets in Monitor-Headern: Der Handelnde braucht dafür die Capability „secret.use“ auf genau diesem Secret.
+ * Sonst könnte ein Maintainer ein Secret, das ihm ausdrücklich verboten ist, an eine beliebige URL senden lassen.
+ * Automatisch angelegte Monitore (kein Nutzer) setzen keine Secrets.
+ */
+/**
+ * Darf dieser Nutzer das Secret in einem Header verwenden (Capability „secret.use“, inkl. ausdrücklicher Verbote)?
+ * Existiert das Secret (noch) nicht, gibt es nichts zu schützen: Die Prüfung meldet es später als „fehlt im Vault“.
+ */
+function userMaySeeHeaderSecret(ctx: AppContext, projectId: string, secret: { name: string; environment: string }, userId: string): boolean {
+  const row = ctx.db.get<{ id: string }>('SELECT id FROM secrets WHERE project_id = ? AND name = ? AND environment = ?', projectId, secret.name, secret.environment);
+  if (!row) return true;
+  const user = ctx.db.get<{ system_role: string; disabled: number }>('SELECT system_role, disabled FROM users WHERE id = ?', userId);
+  if (!user || user.disabled) return false;
+  const role = getProjectMembership(ctx.db, projectId, userId) ?? (user.system_role === 'admin' ? 'owner' : null);
+  return role !== null && secretCapabilitiesFor(ctx.db, row.id, userId, role).has('secret.use');
+}
+
+function assertHeaderSecretsAllowed(ctx: AppContext, projectId: string | null, config: Record<string, unknown>, actor: Actor): void {
+  const headers = Array.isArray(config.headers) ? (config.headers as Array<{ secret?: { name: string; environment: string } }>) : [];
+  for (const h of headers) {
+    if (!h.secret || !projectId || !actor.id) continue; // ohne Nutzer (interne Vorschläge) oder ohne Projekt gibt es nichts zu prüfen
+    if (!userMaySeeHeaderSecret(ctx, projectId, h.secret, actor.id)) {
+      throw new AppError('FORBIDDEN', `Keine Berechtigung, das Secret „${h.secret.name}“ zu verwenden`);
+    }
+  }
 }
 
 /** Konfiguration je Art prüfen und mit Standardwerten ergänzen. */
@@ -241,6 +269,7 @@ export async function createMonitor(ctx: AppContext, input: MonitorInput, actor:
   const environment = MONITOR_ENVIRONMENTS.find((e) => e === input.environment) ?? 'prod';
   const machine = machineFor(ctx, kind, input.machine_id, isAgentBound({ kind, machine_id: input.machine_id ? String(input.machine_id) : null }));
   const config = normalizeConfig(ctx, kind, input.config, { projectId, machineId: machine?.id ?? null });
+  assertHeaderSecretsAllowed(ctx, projectId, config, actor);
   const host = targetHost(kind, config);
   // Prüfungen vom Server aus dürfen keine privaten Ziele treffen (außer ein Administrator legt sie an); auf einer Maschine sind lokale Ziele ausdrücklich gewollt
   if (host && !machine && !actor.isAdmin) await assertPublicTarget(host);
@@ -271,6 +300,7 @@ export async function updateMonitor(ctx: AppContext, id: string, input: MonitorI
   const kind = row.kind; // die Art ändert sich nicht
   const machine = machineFor(ctx, kind, input.machine_id === undefined ? row.machine_id : input.machine_id, input.machine_id !== undefined && isAgentBound({ kind, machine_id: String(input.machine_id ?? '') || null }));
   const config = input.config === undefined ? parse<Record<string, unknown>>(row.config_json, {}) : normalizeConfig(ctx, kind, input.config, { projectId: row.project_id, machineId: machine?.id ?? null });
+  if (input.config !== undefined) assertHeaderSecretsAllowed(ctx, row.project_id, config, actor);
   const host = input.config === undefined && input.machine_id === undefined ? null : targetHost(kind, config);
   if (host && !machine && !actor.isAdmin && !row.allow_private) await assertPublicTarget(host);
   const name = input.name === undefined ? row.name : str(input.name, 120);
@@ -352,7 +382,7 @@ function secretValue(ctx: AppContext, projectId: string | null, name: string, en
 }
 
 /** HTTP-Prüfung: Statuscode, Antwortzeit, optional Textinhalt/JSON-Zeilen und Zertifikat. Zwei Versuche bei Netzfehler oder 5xx, damit kurze Aussetzer nichts auslösen. */
-export async function httpCheck(ctx: AppContext, m: Pick<MonitorRow, 'project_id' | 'allow_private' | 'details_json'>, cfg: Record<string, any>, fetchImpl: typeof fetch = fetch): Promise<CheckResult> {
+export async function httpCheck(ctx: AppContext, m: Pick<MonitorRow, 'project_id' | 'allow_private' | 'details_json'> & { created_by?: string | null }, cfg: Record<string, any>, fetchImpl: typeof fetch = fetch): Promise<CheckResult> {
   const url = new URL(String(cfg.url));
   if (!m.allow_private) {
     try {
@@ -364,6 +394,10 @@ export async function httpCheck(ctx: AppContext, m: Pick<MonitorRow, 'project_id
   const headers: Record<string, string> = { 'User-Agent': 'DevDeck-Monitoring/1' };
   for (const h of (cfg.headers ?? []) as Array<{ name: string; value?: string; secret?: { name: string; environment: string } }>) {
     if (h.secret) {
+      // Der Ersteller des Monitors muss das Secret weiterhin verwenden dürfen (Verbot oder Austritt aus dem Projekt wirken sofort)
+      if (m.project_id && m.created_by && !userMaySeeHeaderSecret(ctx, m.project_id, h.secret, m.created_by)) {
+        return { status: 'error', latency_ms: null, message: `Secret ${h.secret.name} (${h.secret.environment}) darf von diesem Monitor nicht verwendet werden (Berechtigung fehlt)` };
+      }
       const v = secretValue(ctx, m.project_id, h.secret.name, h.secret.environment);
       if (v === null) return { status: 'error', latency_ms: null, message: `Secret ${h.secret.name} (${h.secret.environment}) fehlt im Vault` };
       headers[h.name] = v;

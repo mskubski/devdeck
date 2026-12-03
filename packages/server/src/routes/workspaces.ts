@@ -10,7 +10,7 @@ import {
   requireString,
 } from '../http.js';
 import type { AppContext } from '../context.js';
-import { requireProjectRole, requireUser } from '../auth/middleware.js';
+import { assertMachineUsable, requireProjectRole, requireUser } from '../auth/middleware.js';
 import { enqueueCommand, requestWorkspaceStatus, syncLogForProject } from '../services/provisioning.js';
 import { audit } from '../services/audit.js';
 
@@ -157,10 +157,7 @@ export function workspaceRoutes(ctx: AppContext): Router {
       const branch = optionalString(req.body, 'branch', 200);
       const machineId = optionalString(req.body, 'machine_id', 64);
 
-      if (machineId) {
-        const machine = db.get<{ id: string }>('SELECT id FROM machines WHERE id = ?', machineId);
-        if (!machine) throw new AppError('NOT_FOUND', 'Maschine nicht gefunden');
-      }
+      if (machineId) assertMachineUsable(db, machineId, req.project!.id, req.user!);
 
       assertInsideMachineRoot(machineId, localPath);
       const existing = db.get<{ id: string }>(
@@ -243,9 +240,7 @@ export function workspaceRoutes(ctx: AppContext): Router {
       const branch = optionalString(req.body, 'branch', 200);
       const machineId = optionalString(req.body, 'machine_id', 64);
 
-      if (machineId && !db.get('SELECT id FROM machines WHERE id = ?', machineId)) {
-        throw new AppError('NOT_FOUND', 'Maschine nicht gefunden');
-      }
+      if (machineId && machineId !== ws.machine_id) assertMachineUsable(db, machineId, ws.project_id, user);
       const effectiveMachine = machineId ?? ws.machine_id;
       const effectivePath = localPath ?? ws.local_path;
       if (localPath || machineId) assertInsideMachineRoot(effectiveMachine, effectivePath);

@@ -24,6 +24,41 @@ export function defaultWorkspaceRoot(): string {
   return process.env.DEVDECK_WORKSPACE_ROOT ?? path.join(os.homedir(), 'Development');
 }
 
+const SYSTEM_DIRS_POSIX = ['/etc', '/usr', '/bin', '/sbin', '/lib', '/lib64', '/boot', '/dev', '/proc', '/sys', '/root', '/var', '/opt', '/System', '/Library', '/Applications', '/private'];
+const SYSTEM_DIRS_WIN = ['windows', 'program files', 'program files (x86)', 'programdata'];
+
+/**
+ * Ein Workspace-Root darf nie so gewählt werden, dass er das Dateisystem-Root, das Home-Verzeichnis (oder dessen Elternordner),
+ * Zugangsdaten-Ordner im Home oder Systemordner umfasst: Alle Pfadprüfungen der Agent-Aktionen hängen am Root.
+ * Wird er vom Server geändert, würde ein zu weiter Root jedem Auftrag Zugriff auf beliebige Ordner (z. B. ~/.ssh) geben.
+ * Gibt einen Hinweistext zurück, wenn der Pfad ungeeignet ist, sonst null.
+ */
+export function workspaceRootProblem(rootPath: string, home = os.homedir(), platform: NodeJS.Platform = process.platform): string | null {
+  const win = platform === 'win32';
+  const p = win ? path.win32 : path.posix;
+  const norm = (x: string): string => (win ? x.toLowerCase() : x);
+  const contains = (parent: string, child: string): boolean => {
+    const rel = p.relative(norm(parent), norm(child));
+    return rel === '' || (!rel.startsWith('..') && !p.isAbsolute(rel));
+  };
+  const root = p.resolve(rootPath);
+  if (p.parse(root).root === root) return 'Das oberste Verzeichnis eines Laufwerks bzw. Dateisystems ist als Workspace-Root nicht erlaubt';
+  const homeResolved = p.resolve(home);
+  if (contains(root, homeResolved)) {
+    return 'Der Workspace-Root darf nicht das Home-Verzeichnis oder dessen Elternordner sein – wähle einen Unterordner (z. B. ~/Development)';
+  }
+  for (const sensitive of ['.ssh', '.gnupg', '.aws', '.config', '.devdeck']) {
+    if (contains(p.join(homeResolved, sensitive), root)) return `Der Ordner ${sensitive} im Home-Verzeichnis ist als Workspace-Root nicht erlaubt`;
+  }
+  if (win) {
+    const parts = root.split(/[\\/]+/).filter(Boolean).map((x) => x.toLowerCase());
+    if (parts[1] && SYSTEM_DIRS_WIN.includes(parts[1])) return 'Systemordner sind als Workspace-Root nicht erlaubt';
+  } else if (SYSTEM_DIRS_POSIX.some((d) => root === d || root.startsWith(`${d}/`))) {
+    return 'Systemordner sind als Workspace-Root nicht erlaubt';
+  }
+  return null;
+}
+
 export function loadAgentConfig(configPath = defaultConfigPath()): AgentConfig | null {
   if (!fs.existsSync(configPath)) return null;
   try {

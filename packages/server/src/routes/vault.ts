@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { Router } from 'express';
+import { Router, type RequestHandler } from 'express';
 import {
   AppError,
   type SecretDto,
@@ -30,6 +30,18 @@ export function vaultRoutes(ctx: AppContext): Router {
     if (!ctx.vault) throw new AppError('VAULT_ERROR', 'Vault ist auf diesem Server nicht initialisiert');
     return ctx.vault;
   }
+
+  /** Das Secret in der URL muss zum Projekt in der URL gehören (verhindert Zugriff auf Secrets anderer Projekte per UUID). */
+  const secretInProject: RequestHandler = (req, _res, next) => {
+    const secretId = param(req, 'secretId');
+    const projectId = req.project?.id ?? param(req, 'projectId');
+    const row = secretId && projectId ? db.get<{ id: string }>('SELECT id FROM secrets WHERE id = ? AND project_id = ?', secretId, projectId) : undefined;
+    if (!row) {
+      next(new AppError('NOT_FOUND', 'Secret nicht gefunden'));
+      return;
+    }
+    next();
+  };
 
   function toSecretDto(row: any): SecretDto {
     return {
@@ -174,6 +186,7 @@ export function vaultRoutes(ctx: AppContext): Router {
   router.get(
     '/projects/:projectId/secrets/:secretId',
     requireProjectRole(db, 'viewer'),
+    secretInProject,
     asyncHandler(async (req, res) => {
       const secretId = req.params.secretId;
       const grant = db.get<any>('SELECT capability FROM secret_grants WHERE secret_id = ?', secretId);
@@ -191,6 +204,7 @@ export function vaultRoutes(ctx: AppContext): Router {
   router.patch(
     '/projects/:projectId/secrets/:secretId',
     requireProjectRole(db, 'maintainer'),
+    secretInProject,
     asyncHandler(async (req, res) => {
       const secretId = req.params.secretId;
       const grant = db.get<any>('SELECT capability FROM secret_grants WHERE secret_id = ?', secretId);
@@ -218,6 +232,7 @@ export function vaultRoutes(ctx: AppContext): Router {
   router.delete(
     '/projects/:projectId/secrets/:secretId',
     requireProjectRole(db, 'maintainer'),
+    secretInProject,
     asyncHandler(async (req, res) => {
       const secretId = req.params.secretId;
       const grant = db.get<any>('SELECT capability FROM secret_grants WHERE secret_id = ?', secretId);
@@ -243,6 +258,7 @@ export function vaultRoutes(ctx: AppContext): Router {
   router.post(
     '/projects/:projectId/secrets/:secretId/grants',
     requireProjectRole(db, 'maintainer'),
+    secretInProject,
     asyncHandler(async (req, res) => {
       const secretId = req.params.secretId;
       const grant = db.get<any>('SELECT capability FROM secret_grants WHERE secret_id = ?', secretId);
@@ -279,6 +295,7 @@ export function vaultRoutes(ctx: AppContext): Router {
   router.get(
     '/projects/:projectId/secrets/:secretId/grants',
     requireProjectRole(db, 'viewer'),
+    secretInProject,
     asyncHandler(async (req, res) => {
       const secretId = req.params.secretId;
       const grant = db.get<any>('SELECT capability FROM secret_grants WHERE secret_id = ?', secretId);
@@ -295,12 +312,13 @@ export function vaultRoutes(ctx: AppContext): Router {
   router.delete(
     '/projects/:projectId/secrets/:secretId/grants/:grantId',
     requireProjectRole(db, 'maintainer'),
+    secretInProject,
     asyncHandler(async (req, res) => {
       const secretId = req.params.secretId;
       const grantId = req.params.grantId;
       const grant = db.get<any>('SELECT capability FROM secret_grants WHERE secret_id = ?', secretId);
       if (!grant) throw new AppError('NOT_FOUND', 'Secret nicht gefunden');
-      db.run('DELETE FROM secret_grants WHERE id = ?', grantId);
+      db.run('DELETE FROM secret_grants WHERE id = ? AND secret_id = ?', grantId, secretId);
             audit(db, { actor_type: 'user', actor_id: req.user!.id as string | null, actor_label: req.user!.email as string | null, action: 'secret.grant.delete', project_id: req.project!.id as string | null, target_type: 'secret' as string | null, target_id: secretId as string | null, result: 'success', detail: { grant_id: grantId as string | null } as Record<string, unknown>, ip: clientIp(req) as string | null });
       res.json({ data: { id: grantId, deleted: true } });
     })
@@ -311,6 +329,7 @@ export function vaultRoutes(ctx: AppContext): Router {
   router.post(
     '/projects/:projectId/secrets/:secretId/values',
     requireProjectRole(db, 'maintainer'),
+    secretInProject,
     asyncHandler(async (req, res) => {
       const secretId = param(req, 'secretId')!;
       const userId = req.user!.id;
@@ -352,6 +371,7 @@ export function vaultRoutes(ctx: AppContext): Router {
   router.get(
     '/projects/:projectId/secrets/:secretId/values',
     requireProjectRole(db, 'viewer'),
+    secretInProject,
     asyncHandler(async (req, res) => {
       const secretId = param(req, 'secretId')!;
       const secret = db.get<any>(
@@ -393,6 +413,7 @@ export function vaultRoutes(ctx: AppContext): Router {
   router.post(
     '/projects/:projectId/secrets/:secretId/targets',
     requireProjectRole(db, 'maintainer'),
+    secretInProject,
     asyncHandler(async (req, res) => {
       const secretId = req.params.secretId;
       const grant = db.get<any>('SELECT capability FROM secret_grants WHERE secret_id = ?', secretId);
@@ -412,6 +433,7 @@ export function vaultRoutes(ctx: AppContext): Router {
   router.get(
     '/projects/:projectId/secrets/:secretId/targets',
     requireProjectRole(db, 'viewer'),
+    secretInProject,
     asyncHandler(async (req, res) => {
       const secretId = req.params.secretId;
       const grant = db.get<any>('SELECT capability FROM secret_grants WHERE secret_id = ?', secretId);
@@ -424,6 +446,7 @@ export function vaultRoutes(ctx: AppContext): Router {
   router.delete(
     '/projects/:projectId/secrets/:secretId/targets/:targetId',
     requireProjectRole(db, 'maintainer'),
+    secretInProject,
     asyncHandler(async (req, res) => {
       const secretId = req.params.secretId;
       const targetId = req.params.targetId;
@@ -432,7 +455,7 @@ export function vaultRoutes(ctx: AppContext): Router {
       if (grant.capability === 'secret.metadata.read') {
         throw new AppError('FORBIDDEN', 'Keine Schreibberechtigung');
       }
-      db.run('DELETE FROM secret_targets WHERE id = ?', targetId);
+      db.run('DELETE FROM secret_targets WHERE id = ? AND secret_id = ?', targetId, secretId);
             audit(db, { actor_type: 'user', actor_id: req.user!.id as string | null, actor_label: req.user!.email as string | null, action: 'secret.target.delete', project_id: req.project!.id as string | null, target_type: 'secret' as string | null, target_id: secretId as string | null, result: 'success', detail: { target_id: targetId as string | null } as Record<string, unknown>, ip: clientIp(req) as string | null });
       res.json({ data: { id: targetId, deleted: true } });
     })

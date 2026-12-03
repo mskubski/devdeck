@@ -209,7 +209,7 @@ export function attachRemoteRelay(server: Server, ctx: AppContext): void {
     handleProtocols: (protocols) => (protocols.has('binary') ? 'binary' : false),
   });
 
-  server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+  const onUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer): void => {
     let url: URL;
     try {
       url = new URL(req.url ?? '/', 'http://devdeck.local');
@@ -255,5 +255,14 @@ export function attachRemoteRelay(server: Server, ctx: AppContext): void {
       ws.on('error', () => end(relay, s, 'browser-error'));
       pairIfReady(relay, s);
     });
+  };
+  // Ein Fehler im Upgrade-Pfad (z. B. kaputtes Cookie) darf nie den Prozess beenden: Verbindung ablehnen statt abstürzen
+  server.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    socket.on('error', () => undefined);
+    try {
+      onUpgrade(req, socket, head);
+    } catch {
+      if (!socket.destroyed) reject(socket, 400, 'Bad Request');
+    }
   });
 }
