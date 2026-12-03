@@ -3,6 +3,7 @@
 ## Unreleased - 2026-10-23
 
 ### Security
+- **`ws` auf 8.23.1 aktualisiert** (Speicher-Erschöpfung durch ungebremste Pong-Antworten, GHSA-37g9-w4hg-h9qr): Der CI-Check „audit“ war deshalb rot und löste die Fehler-Mails aus.
 - **Sicherheits-Fixes aus dem Code-Audit (Priorität 0)** (Agent 0.19.3, bitte Agents mit aktualisieren):
   - Der Server stürzt nicht mehr ab, wenn jemand ohne Anmeldung einen WebSocket-Upgrade mit kaputtem Cookie sendet; ein fehlerhaftes Cookie gilt jetzt als „nicht angemeldet“. Zusätzlich fangen globale Handler unbehandelte Fehler ab und protokollieren sie, statt den Server zu beenden.
   - Secrets (Vault) sind an das Projekt in der Adresse gebunden: Ein Maintainer eines Projekts kann Secrets anderer Projekte nicht mehr per ID lesen, ändern, löschen oder deren Berechtigungen/Ziele verändern.
