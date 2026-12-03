@@ -120,10 +120,15 @@ registerAction('workspace.provision', async (ctx) => {
     }
     if (hash !== previous) {
       const result = await installDependencies(workspacePath, manifest);
-      depResult = 'installed';
-      steps.push({ step: 'dependencies', status: 'ok', command: result.command });
-      fs.mkdirSync(path.dirname(statePath), { recursive: true });
-      fs.writeFileSync(statePath, JSON.stringify({ lockfile_hash: hash }), 'utf8');
+      if (result.skipped) {
+        depResult = 'skipped';
+        steps.push({ step: 'dependencies', status: 'skipped', command: result.command, detail: result.skipped });
+      } else {
+        depResult = 'installed';
+        steps.push({ step: 'dependencies', status: 'ok', command: result.command });
+        fs.mkdirSync(path.dirname(statePath), { recursive: true });
+        fs.writeFileSync(statePath, JSON.stringify({ lockfile_hash: hash }), 'utf8');
+      }
     } else {
       depResult = 'up-to-date';
       steps.push({ step: 'dependencies', status: 'ok', detail: 'up-to-date' });

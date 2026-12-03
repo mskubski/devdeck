@@ -137,19 +137,23 @@ export function taskRoutes(ctx: AppContext): Router {
             u.email AS created_by_email
            FROM tasks t
            LEFT JOIN users u ON u.id = t.created_by
-           WHERE t.id = ?`,
+           WHERE t.id = ? AND t.project_id = ?`,
           taskId,
+          req.project!.id,
         );
+        if (!task) throw new AppError('NOT_FOUND', 'Task nicht gefunden');
         return res.json({ data: task });
       }
 
       params.push(new Date().toISOString());
       params.push(taskId);
 
-      db.run(
-        `UPDATE tasks SET ${updates.join(', ')}, updated_at = ? WHERE id = ?`,
+      params.push(req.project!.id);
+      const upd = db.run(
+        `UPDATE tasks SET ${updates.join(', ')}, updated_at = ? WHERE id = ? AND project_id = ?`,
         ...params,
       );
+      if (upd.changes === 0) throw new AppError('NOT_FOUND', 'Task nicht gefunden');
 
       audit(db, {
         actor_type: 'user',
@@ -170,8 +174,9 @@ export function taskRoutes(ctx: AppContext): Router {
           u.email AS created_by_email
          FROM tasks t
          LEFT JOIN users u ON u.id = t.created_by
-         WHERE t.id = ?`,
+         WHERE t.id = ? AND t.project_id = ?`,
         taskId,
+        req.project!.id,
       );
       res.json({ data: task });
     }),
@@ -185,12 +190,14 @@ export function taskRoutes(ctx: AppContext): Router {
       const taskId = param(req, 'taskId')!;
       const closedAt = new Date().toISOString();
 
-      db.run(
-        `UPDATE tasks SET status = 'done', closed_at = ?, updated_at = ? WHERE id = ?`,
+      const upd = db.run(
+        `UPDATE tasks SET status = 'done', closed_at = ?, updated_at = ? WHERE id = ? AND project_id = ?`,
         closedAt,
         new Date().toISOString(),
         taskId,
+        req.project!.id,
       );
+      if (upd.changes === 0) throw new AppError('NOT_FOUND', 'Task nicht gefunden');
 
       audit(db, {
         actor_type: 'user',
@@ -211,8 +218,9 @@ export function taskRoutes(ctx: AppContext): Router {
           u.email AS created_by_email
          FROM tasks t
          LEFT JOIN users u ON u.id = t.created_by
-         WHERE t.id = ?`,
+         WHERE t.id = ? AND t.project_id = ?`,
         taskId,
+        req.project!.id,
       );
       res.json({ data: task });
     }),
@@ -241,12 +249,14 @@ export function taskRoutes(ctx: AppContext): Router {
       const taskId = param(req, 'taskId')!;
       const now = new Date().toISOString();
 
-      db.run(
-        `UPDATE tasks SET status = 'cancelled', closed_at = ?, updated_at = ? WHERE id = ?`,
+      const upd = db.run(
+        `UPDATE tasks SET status = 'cancelled', closed_at = ?, updated_at = ? WHERE id = ? AND project_id = ?`,
         now,
         now,
         taskId,
+        req.project!.id,
       );
+      if (upd.changes === 0) throw new AppError('NOT_FOUND', 'Task nicht gefunden');
 
       audit(db, {
         actor_type: 'user',

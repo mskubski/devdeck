@@ -20,6 +20,7 @@ import {
 import type { AppContext } from '../context.js';
 import { getProjectMembership, secretCapabilitiesFor, type MachineRecord } from '../auth/middleware.js';
 import { audit } from './audit.js';
+import { assertMachineBindable } from './machineBinding.js';
 import { getReplica } from './backupReplicas.js';
 import { buildArchitecture } from './architecture/build.js';
 
@@ -78,6 +79,7 @@ const parse = <T>(v: string | null | undefined, fallback: T): T => {
 
 export const DEFAULT_INTERVAL: Record<MonitorKind, number> = { http: 300, tcp: 300, systemd: 60, machine: 60, disk: 300, patches: 3600, backup: 900, replica: 300, connector: 900 };
 const MIN_INTERVAL = 30;
+const MAX_REDIRECTS = 5;
 const KEEP_CHECKS_DAYS = 7;
 const KEEP_CHECKS_MAX = 2000;
 
@@ -234,21 +236,95 @@ function machineFor(ctx: AppContext, kind: MonitorKind, id: unknown, needVersion
   return m;
 }
 
-/** Ziele im privaten Netz (Loopback, LAN, Link-Local) darf nur ein Administrator überwachen. */
-export function isPrivateAddress(ip: string): boolean {
-  if (net.isIPv4(ip)) {
-    const [a, b] = ip.split('.').map(Number) as [number, number];
-    return a === 10 || a === 127 || a === 0 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
-  }
-  const v = ip.toLowerCase();
-  return v === '::1' || v === '::' || v.startsWith('fc') || v.startsWith('fd') || v.startsWith('fe8') || v.startsWith('fe9') || v.startsWith('fea') || v.startsWith('feb') || v.startsWith('::ffff:127.') || v.startsWith('::ffff:10.') || v.startsWith('::ffff:192.168.');
+/** IPv4-Adresse (Punktschreibweise) als vier Oktette; null bei ungültiger Form. */
+function ipv4Octets(ip: string): [number, number, number, number] | null {
+  if (!net.isIPv4(ip)) return null;
+  const o = ip.split('.').map(Number);
+  return [o[0]!, o[1]!, o[2]!, o[3]!];
 }
 
-async function assertPublicTarget(host: string): Promise<void> {
+function isPrivateV4(o: [number, number, number, number]): boolean {
+  const [a, b, c] = o;
+  return (
+    a === 0 || a === 10 || a === 127 ||
+    (a === 100 && b >= 64 && b <= 127) || // CGNAT
+    (a === 169 && b === 254) || // Link-Local inkl. Cloud-Metadata 169.254.169.254
+    (a === 172 && b >= 16 && b <= 31) ||
+    (a === 192 && b === 0 && (c === 0 || c === 2)) || // IETF-Protokollzuweisungen, TEST-NET-1
+    (a === 192 && b === 168) ||
+    (a === 198 && (b === 18 || b === 19)) || // Benchmarking 198.18.0.0/15
+    (a === 198 && b === 51 && c === 100) || // TEST-NET-2
+    (a === 203 && b === 0 && c === 113) || // TEST-NET-3
+    a >= 224 // Multicast, reserviert, Broadcast
+  );
+}
+
+/** IPv6-Adresse in acht 16-Bit-Gruppen zerlegen (auch mit „::“, Zonen-ID und eingebettetem Punkt-IPv4); null bei ungültiger Form. */
+function ipv6Groups(ip: string): number[] | null {
+  let v = ip.toLowerCase().replace(/^\[|\]$/g, '').replace(/%.*$/, '');
+  if (!net.isIPv6(v)) return null;
+  const dotted = /(\d+\.\d+\.\d+\.\d+)$/.exec(v);
+  if (dotted) {
+    const o = ipv4Octets(dotted[1]!);
+    if (!o) return null;
+    v = v.slice(0, dotted.index) + ((o[0] << 8) | o[1]).toString(16) + ':' + ((o[2] << 8) | o[3]).toString(16);
+  }
+  const [head, tail] = v.split('::') as [string, string | undefined];
+  const h = head ? head.split(':') : [];
+  const t = tail === undefined ? [] : tail ? tail.split(':') : [];
+  const fill = tail === undefined ? 0 : 8 - h.length - t.length;
+  if (fill < 0 || (tail === undefined && h.length !== 8)) return null;
+  const groups = [...h, ...Array<string>(fill).fill('0'), ...t].map((g) => parseInt(g, 16));
+  return groups.length === 8 && groups.every((g) => Number.isInteger(g) && g >= 0 && g <= 0xffff) ? groups : null;
+}
+
+const v4FromGroups = (hi: number, lo: number): [number, number, number, number] => [hi >> 8, hi & 255, lo >> 8, lo & 255];
+
+/** Ziele im privaten Netz (Loopback, LAN, Link-Local, Metadata, CGNAT, Benchmarking, Multicast …) darf nur ein Administrator überwachen. Unlesbare Adressen gelten als privat. */
+export function isPrivateAddress(ip: string): boolean {
+  const bare = ip.replace(/^\[|\]$/g, '');
+  const v4 = ipv4Octets(bare);
+  if (v4) return isPrivateV4(v4);
+  const g = ipv6Groups(bare);
+  if (!g) return true;
+  const [g0, g1, g2, g3, g4, g5, g6, g7] = g as [number, number, number, number, number, number, number, number];
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0) {
+    // ::, ::1, IPv4-mapped (::ffff:a.b.c.d in jeder Schreibweise), IPv4-kompatibel (::a.b.c.d)
+    if (g5 === 0xffff || g5 === 0) return g5 === 0 && g6 === 0 && g7 <= 1 ? true : isPrivateV4(v4FromGroups(g6, g7));
+  }
+  if (g0 === 0x64 && g1 === 0xff9b && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return isPrivateV4(v4FromGroups(g6, g7)); // NAT64
+  if (g0 === 0x2002) return isPrivateV4(v4FromGroups(g1, g2)); // 6to4
+  if (g0 === 0x2001 && (g1 === 0 || g1 === 0xdb8)) return true; // Teredo, Dokumentation
+  if ((g0 & 0xfe00) === 0xfc00) return true; // Unique Local
+  if ((g0 & 0xffc0) === 0xfe80 || (g0 & 0xffc0) === 0xfec0) return true; // Link-Local, Site-Local
+  if ((g0 & 0xff00) === 0xff00) return true; // Multicast
+  return false;
+}
+
+const PRIVATE_MSG = 'Ziel liegt im privaten Netz – das darf nur ein Administrator überwachen';
+
+/**
+ * Prüft ein Ziel: Loopback-Name oder irgendeine aufgelöste Adresse im privaten Bereich → Fehler.
+ * `strict` (bei jeder Prüfung): Auflösungsfehler sind ein Fehler. Beim Anlegen ist ein (noch) nicht auflösbarer Name erlaubt.
+ * Liefert die geprüften Adressen (für TCP wird genau eine davon verwendet, damit zwischen Prüfung und Verbindung kein DNS-Rebinding möglich ist).
+ */
+export async function assertPublicTarget(host: string, strict = false): Promise<string[]> {
   const bare = host.replace(/^\[|\]$/g, '');
-  if (bare.toLowerCase() === 'localhost') throw new AppError('FORBIDDEN', 'Ziel liegt im privaten Netz – das darf nur ein Administrator überwachen');
-  const addrs = net.isIP(bare) ? [{ address: bare }] : await dns.lookup(bare, { all: true }).catch(() => []);
-  if (addrs.some((a) => isPrivateAddress(a.address))) throw new AppError('FORBIDDEN', 'Ziel liegt im privaten Netz – das darf nur ein Administrator überwachen');
+  const lower = bare.toLowerCase().replace(/\.$/, '');
+  if (lower === 'localhost' || lower.endsWith('.localhost')) throw new AppError('FORBIDDEN', PRIVATE_MSG);
+  let addrs: string[];
+  if (net.isIP(bare)) addrs = [bare];
+  else {
+    try {
+      addrs = (await dns.lookup(bare, { all: true })).map((a) => a.address);
+    } catch {
+      if (strict) throw new AppError('VALIDATION', 'Name lässt sich nicht auflösen');
+      return [];
+    }
+    if (strict && addrs.length === 0) throw new AppError('VALIDATION', 'Name lässt sich nicht auflösen');
+  }
+  if (addrs.some((a) => isPrivateAddress(a))) throw new AppError('FORBIDDEN', PRIVATE_MSG);
+  return addrs;
 }
 
 function targetHost(kind: MonitorKind, cfg: Record<string, unknown>): string | null {
@@ -268,6 +344,7 @@ export async function createMonitor(ctx: AppContext, input: MonitorInput, actor:
   if (!name) throw new AppError('VALIDATION', 'Name fehlt');
   const environment = MONITOR_ENVIRONMENTS.find((e) => e === input.environment) ?? 'prod';
   const machine = machineFor(ctx, kind, input.machine_id, isAgentBound({ kind, machine_id: input.machine_id ? String(input.machine_id) : null }));
+  if (machine) assertMachineBindable(ctx, machine.id, projectId, { id: actor.id, isAdmin: actor.isAdmin });
   const config = normalizeConfig(ctx, kind, input.config, { projectId, machineId: machine?.id ?? null });
   assertHeaderSecretsAllowed(ctx, projectId, config, actor);
   const host = targetHost(kind, config);
@@ -299,6 +376,7 @@ export async function updateMonitor(ctx: AppContext, id: string, input: MonitorI
   if (!row) throw new AppError('NOT_FOUND', 'Monitor nicht gefunden');
   const kind = row.kind; // die Art ändert sich nicht
   const machine = machineFor(ctx, kind, input.machine_id === undefined ? row.machine_id : input.machine_id, input.machine_id !== undefined && isAgentBound({ kind, machine_id: String(input.machine_id ?? '') || null }));
+  if (machine && machine.id !== row.machine_id) assertMachineBindable(ctx, machine.id, row.project_id, { id: actor.id, isAdmin: actor.isAdmin });
   const config = input.config === undefined ? parse<Record<string, unknown>>(row.config_json, {}) : normalizeConfig(ctx, kind, input.config, { projectId: row.project_id, machineId: machine?.id ?? null });
   if (input.config !== undefined) assertHeaderSecretsAllowed(ctx, row.project_id, config, actor);
   const host = input.config === undefined && input.machine_id === undefined ? null : targetHost(kind, config);
@@ -343,10 +421,10 @@ interface CertInfo {
 }
 
 /** Zertifikat einer TLS-Verbindung lesen (auch ein ungültiges, damit der Grund gemeldet werden kann). */
-export function readCertificate(host: string, port: number, timeoutMs: number): Promise<CertInfo> {
+export function readCertificate(host: string, port: number, timeoutMs: number, connectIp?: string): Promise<CertInfo> {
   return new Promise((resolve) => {
     const bare = host.replace(/^\[|\]$/g, '');
-    const socket = tls.connect({ host: bare, port, servername: net.isIP(bare) ? undefined : bare, rejectUnauthorized: false, timeout: timeoutMs });
+    const socket = tls.connect({ host: connectIp ?? bare, port, servername: net.isIP(bare) ? undefined : bare, rejectUnauthorized: false, timeout: timeoutMs });
     const done = (r: CertInfo): void => {
       socket.destroy();
       resolve(r);
@@ -383,10 +461,11 @@ function secretValue(ctx: AppContext, projectId: string | null, name: string, en
 
 /** HTTP-Prüfung: Statuscode, Antwortzeit, optional Textinhalt/JSON-Zeilen und Zertifikat. Zwei Versuche bei Netzfehler oder 5xx, damit kurze Aussetzer nichts auslösen. */
 export async function httpCheck(ctx: AppContext, m: Pick<MonitorRow, 'project_id' | 'allow_private' | 'details_json'> & { created_by?: string | null }, cfg: Record<string, any>, fetchImpl: typeof fetch = fetch): Promise<CheckResult> {
-  const url = new URL(String(cfg.url));
+  let url = new URL(String(cfg.url));
+  const firstUrl = url;
   if (!m.allow_private) {
     try {
-      await assertPublicTarget(url.hostname);
+      await assertPublicTarget(url.hostname, true);
     } catch (e) {
       return { status: 'error', latency_ms: null, message: e instanceof Error ? e.message : 'Ziel nicht erlaubt' };
     }
@@ -414,7 +493,42 @@ export async function httpCheck(ctx: AppContext, m: Pick<MonitorRow, 'project_id
     const timer = setTimeout(() => ctl.abort(), timeout);
     const started = Date.now();
     try {
-      const res = await fetchImpl(url, { method: cfg.method ?? 'GET', headers, body: cfg.method === 'POST' ? cfg.body : undefined, signal: ctl.signal, redirect: 'follow' });
+      // Weiterleitungen von Hand verfolgen: jeder Sprung wird erneut auf private Ziele geprüft (SSRF), Zugangsdaten gehen nie an einen anderen Ursprung
+      url = firstUrl;
+      let reqHeaders = headers;
+      let method: string = cfg.method ?? 'GET';
+      let body: string | undefined = cfg.method === 'POST' ? cfg.body : undefined;
+      let res!: Response;
+      const followRedirects = !(cfg.expect === 'status' && Number(cfg.status) >= 300 && Number(cfg.status) < 400);
+      for (let hop = 0; ; hop += 1) {
+        res = await fetchImpl(url, { method, headers: reqHeaders, body, signal: ctl.signal, redirect: 'manual' });
+        const loc = res.headers.get('location');
+        if (!followRedirects || res.status < 300 || res.status >= 400 || !loc) break;
+        await res.body?.cancel().catch(() => undefined);
+        if (hop >= MAX_REDIRECTS) return { status: 'error', latency_ms: null, message: `Zu viele Weiterleitungen (mehr als ${MAX_REDIRECTS})` };
+        let next: URL;
+        try {
+          next = new URL(loc, url);
+        } catch {
+          return { status: 'error', latency_ms: null, message: 'Ungültige Weiterleitung' };
+        }
+        if (!/^https?:$/.test(next.protocol) || next.username || next.password) return { status: 'error', latency_ms: null, message: 'Weiterleitung auf ein nicht erlaubtes Ziel' };
+        if (!m.allow_private) {
+          try {
+            await assertPublicTarget(next.hostname, true);
+          } catch (e) {
+            return { status: 'error', latency_ms: null, message: `Weiterleitung blockiert: ${e instanceof Error ? e.message : 'Ziel nicht erlaubt'}` };
+          }
+        }
+        if (next.origin !== url.origin) reqHeaders = { 'User-Agent': 'DevDeck-Monitoring/1' };
+        if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
+          method = method === 'HEAD' ? 'HEAD' : 'GET';
+          body = undefined;
+          const { 'Content-Type': _ct, ...rest } = reqHeaders;
+          reqHeaders = rest;
+        }
+        url = next;
+      }
       let text = '';
       if (needBody) text = (await res.text()).slice(0, 1_000_000);
       else await res.body?.cancel().catch(() => undefined);
@@ -462,9 +576,10 @@ export async function httpCheck(ctx: AppContext, m: Pick<MonitorRow, 'project_id
 /** TCP-Prüfung (z. B. Mail-Server, Datenbank-Port), optional mit TLS-Handshake und Zertifikatsprüfung. */
 export async function tcpCheck(ctx: AppContext, m: Pick<MonitorRow, 'allow_private'>, cfg: Record<string, any>): Promise<CheckResult> {
   const host = String(cfg.host);
+  let pinned: string | undefined; // geprüfte Adresse: die Verbindung geht genau dorthin (kein erneutes DNS → kein Rebinding)
   if (!m.allow_private) {
     try {
-      await assertPublicTarget(host);
+      pinned = (await assertPublicTarget(host, true))[0];
     } catch (e) {
       return { status: 'error', latency_ms: null, message: e instanceof Error ? e.message : 'Ziel nicht erlaubt' };
     }
@@ -476,7 +591,7 @@ export async function tcpCheck(ctx: AppContext, m: Pick<MonitorRow, 'allow_priva
     if (attempt) await sleep(retry.delayMs);
     const started = Date.now();
     const r = await new Promise<{ ok: boolean; message: string }>((resolve) => {
-      const s = net.createConnection({ host: host.replace(/^\[|\]$/g, ''), port, timeout });
+      const s = net.createConnection({ host: pinned ?? host.replace(/^\[|\]$/g, ''), port, timeout });
       s.once('connect', () => {
         s.destroy();
         resolve({ ok: true, message: '' });
@@ -500,7 +615,7 @@ export async function tcpCheck(ctx: AppContext, m: Pick<MonitorRow, 'allow_priva
     }
     const details: Record<string, unknown> = {};
     if (cfg.tls === true) {
-      const info = await readCertificate(host, port, timeout);
+      const info = await readCertificate(host, port, timeout, pinned);
       details.cert_days = info.days;
       details.cert_valid = info.valid;
       const v = certVerdict(info, Number(cfg.cert_warn_days ?? 14));

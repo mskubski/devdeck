@@ -23,6 +23,8 @@ export interface ServerConfig {
   sessionTtlMs: number;
   secureCookies: boolean;
   trustProxy: boolean;
+  /** Updates nur, wenn der neueste Commit auf dem Zielbranch gültig signiert ist (`git verify-commit`). Opt-in. */
+  requireSignedUpdates: boolean;
   bootstrapAdminEmail: string | null;
   bootstrapAdminPassword: string | null;
 }
@@ -61,6 +63,7 @@ export function loadConfig(env: Env = process.env, overrides: Partial<ServerConf
     sessionTtlMs: Number(env.DEVDECK_SESSION_TTL_DAYS ?? 14) * 24 * 60 * 60 * 1000,
     secureCookies: env.DEVDECK_SECURE_COOKIES === '1',
     trustProxy: env.DEVDECK_TRUST_PROXY === '1',
+    requireSignedUpdates: env.DEVDECK_REQUIRE_SIGNED_UPDATES === '1',
     bootstrapAdminEmail: env.DEVDECK_ADMIN_EMAIL ?? null,
     bootstrapAdminPassword: env.DEVDECK_ADMIN_PASSWORD ?? null,
     ...overrides,

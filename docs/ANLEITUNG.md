@@ -69,7 +69,10 @@ Relevante weitere Umgebungsvariablen (siehe `packages/server/src/config.ts`):
 | `DEVDECK_DATA_DIR` | Speicherort für SQLite-DB und Vault | `./data` |
 | `DEVDECK_VAULT_KEY` | Vault-Masterkey als Base64 (32 Byte) – sonst wird `vault.key` automatisch erzeugt | – |
 | `DEVDECK_SESSION_TTL_DAYS` | Gültigkeit der Browser-Session | `14` |
-| `DEVDECK_SECURE_COOKIES` | `1` setzen, sobald DevDeck hinter HTTPS läuft | `0` |
+| `DEVDECK_SECURE_COOKIES` | `1` setzen, sobald DevDeck hinter HTTPS läuft (bei HTTPS-Anfragen wird das Cookie automatisch `Secure`) | `0` |
+| `DEVDECK_TRUST_PROXY` | `1` setzen, wenn ein Reverse-Proxy `X-Forwarded-Proto` setzt | `0` |
+| `DEVDECK_REQUIRE_SIGNED_UPDATES` | `1`: Server-Update nur mit signiertem Commit (`git verify-commit`) | `0` |
+| `DEVDECK_REQUIRE_HTTPS` (Agent) | `1`: Agent verweigert `http://` außerhalb von localhost | `0` |
 
 Den Health-Check prüfen:
 

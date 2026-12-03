@@ -10,6 +10,7 @@ import { log } from '../logger.js';
 import { planUpdate } from '../updatePlan.js';
 import { AGENT_VERSION } from '../config.js';
 import { getRunningHead, setRunningHead } from '../runtimeInfo.js';
+import { installEnv, sanitizedEnv } from '../commandPolicy.js';
 
 const exec = promisify(execFile);
 
@@ -20,8 +21,12 @@ function repoRoot(): string {
 
 async function npm(cwd: string, args: string[]): Promise<void> {
   // Feste Argumente, keine Nutzereingaben; unter Windows ist npm eine .cmd-Datei.
-  await exec('npm', args, {
+  // Umgebung ohne Tokens/Secrets (Agent-Token, Admin-Passwort …); Installationen laufen ohne Lifecycle-Skripte der Abhängigkeiten
+  // (der Build ist reines `tsc -b`, kein Paket braucht ein Install-Skript – nur das optionale macOS-`fsevents`).
+  const isInstall = args[0] === 'ci' || args[0] === 'install';
+  await exec('npm', isInstall ? [...args, '--ignore-scripts'] : args, {
     cwd,
+    env: isInstall ? installEnv() : sanitizedEnv(),
     timeout: 10 * 60_000,
     windowsHide: true,
     shell: process.platform === 'win32',

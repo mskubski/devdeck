@@ -57,9 +57,11 @@ registerAction('workspace.sync', async (ctx) => {
   }
   const currentHash = await lockfileHash(workspacePath);
   let dependencyAction: 'none' | 'install' | 'skipped' = 'none';
+  let dependencySkipped: string | null = null;
   if (manifest?.package_manager && currentHash && currentHash !== previousHash) {
-    await installDependencies(workspacePath, manifest);
-    dependencyAction = 'install';
+    const dep = await installDependencies(workspacePath, manifest);
+    dependencyAction = dep.skipped ? 'skipped' : 'install';
+    if (dep.skipped) dependencySkipped = dep.skipped;
   }
 
   // 4+5) Secret-/Context-Checks – Endpunkte werden in Phasen G/F genutzt;
@@ -90,7 +92,7 @@ registerAction('workspace.sync', async (ctx) => {
       body: { git: afterSync, readiness, facts: collectFacts(workspacePath) },
     });
   }
-  if (currentHash) {
+  if (currentHash && !dependencySkipped) {
     fs.mkdirSync(path.dirname(statePath), { recursive: true });
     fs.writeFileSync(statePath, JSON.stringify({ lockfile_hash: currentHash }), 'utf8');
   }
@@ -99,6 +101,7 @@ registerAction('workspace.sync', async (ctx) => {
     local_path: workspacePath,
     git: afterSync as unknown as Record<string, unknown>,
     dependency_action: dependencyAction,
+    ...(dependencySkipped ? { dependency_message: dependencySkipped } : {}),
     secrets: secretState,
     context: contextState,
     readiness: readiness as unknown as Record<string, unknown>,

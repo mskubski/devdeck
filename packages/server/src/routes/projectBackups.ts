@@ -55,7 +55,7 @@ export function projectBackupRoutes(ctx: AppContext): Router {
     '/projects/:projectId/backup-machines',
     requireProjectRole(db, 'maintainer'),
     asyncHandler(async (req, res) => {
-      res.json({ data: backupMachines(ctx, req.project!.id, req.project!.slug) });
+      res.json({ data: backupMachines(ctx, req.project!.id, req.project!.slug, { id: req.user!.id }) });
     }),
   );
 
@@ -63,7 +63,7 @@ export function projectBackupRoutes(ctx: AppContext): Router {
     `${base}/detect`,
     requireProjectRole(db, 'maintainer'),
     asyncHandler(async (req, res) => {
-      res.json({ data: await detectSources(ctx, req.project!.id, requireString(req.body, 'machine_id')) });
+      res.json({ data: await detectSources(ctx, req.project!.id, requireString(req.body, 'machine_id'), { id: req.user!.id }) });
     }),
   );
 

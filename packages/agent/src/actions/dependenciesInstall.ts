@@ -15,6 +15,9 @@ registerAction('dependencies.install', async (ctx) => {
     throw new AppError('MANIFEST_INVALID', 'Kein package_manager im Manifest definiert');
   }
   const result = await installDependencies(workspacePath, manifest);
+  if (result.skipped) {
+    return { local_path: workspacePath, command: result.command, skipped: true, message: result.skipped, output_tail: '' };
+  }
 
   const lock = await lockfileHash(workspacePath);
   const statePath = path.join(workspacePath, '.devdeck', 'state.json');

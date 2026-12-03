@@ -59,6 +59,38 @@ export function workspaceRootProblem(rootPath: string, home = os.homedir(), plat
   return null;
 }
 
+/** Loopback-/Localhost-Hosts: Klartext-HTTP bleibt auf der eigenen Maschine und ist unkritisch. */
+export function isLoopbackHost(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  return h === 'localhost' || h.endsWith('.localhost') || h === '::1' || h === '127.0.0.1' || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(h);
+}
+
+/**
+ * Prüft die Server-URL auf unverschlüsseltes HTTP außerhalb von Loopback: Bearer-Token, Secrets und Befehle wären im Netz
+ * mitlesbar/manipulierbar. Standard: nur Warnung (bestehende LAN-Setups mit http://192.168.x.x laufen weiter);
+ * mit DEVDECK_REQUIRE_HTTPS=1 wird die Verbindung abgelehnt. Gibt null zurück, wenn alles in Ordnung ist.
+ */
+export function insecureServerUrlProblem(
+  serverUrl: string,
+  env: NodeJS.ProcessEnv = process.env,
+): { refuse: boolean; message: string } | null {
+  let url: URL;
+  try {
+    url = new URL(serverUrl);
+  } catch {
+    return null; // ungültige URLs fallen später beim Verbinden auf
+  }
+  if (url.protocol !== 'http:' || isLoopbackHost(url.hostname)) return null;
+  const refuse = env.DEVDECK_REQUIRE_HTTPS === '1';
+  return {
+    refuse,
+    message:
+      `Server-URL ${serverUrl} nutzt unverschlüsseltes HTTP außerhalb von localhost: Agent-Token, Secrets und Befehle sind im Netzwerk ` +
+      'mitlesbar und manipulierbar. Empfohlen: https:// über einen Reverse-Proxy. ' +
+      (refuse ? 'Abgelehnt, weil DEVDECK_REQUIRE_HTTPS=1 gesetzt ist.' : 'Zum Erzwingen DEVDECK_REQUIRE_HTTPS=1 setzen.'),
+  };
+}
+
 export function loadAgentConfig(configPath = defaultConfigPath()): AgentConfig | null {
   if (!fs.existsSync(configPath)) return null;
   try {

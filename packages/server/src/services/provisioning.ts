@@ -124,11 +124,15 @@ export async function pollCommands(
   db: Database,
   machineId: string,
   waitSeconds: number,
+  signal?: AbortSignal,
 ): Promise<AgentCommandPayload[]> {
   const wait = Math.max(0, Math.min(waitSeconds, MAX_POLL_WAIT_SECONDS));
   const deadline = Date.now() + wait * 1000;
+  // Aufräumen nur einmal je Poll-Aufruf (zusätzlich läuft ein Timer im Server) – nicht in jedem 250-ms-Tick
+  sweepExpiredCommands(db);
   for (;;) {
-    sweepExpiredCommands(db);
+    // Abgebrochene Anfrage (Client weg): nichts mehr beanspruchen, sonst gehen Commands verloren
+    if (signal?.aborted) return [];
     const now = new Date().toISOString();
     const queued = db.all<CommandRow>(
       `SELECT id, machine_id, action, payload_json, status, created_at, expires_at

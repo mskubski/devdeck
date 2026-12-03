@@ -12,6 +12,19 @@
   - Secrets in Monitor-Headern setzen jetzt die Berechtigung „secret.use“ voraus – beim Anlegen/Ändern und bei jeder Prüfung (ein späteres Verbot wirkt sofort).
   - Der Agent lehnt einen vom Server gesetzten Workspace-Root ab, wenn er Laufwerks-/Dateisystem-Root, Home-Verzeichnis (oder dessen Elternordner), Zugangsdaten-Ordner wie `.ssh` oder Systemordner umfasst.
 
+- **Sicherheits-Fixes aus dem Code-Audit (Priorität 1)** (Agent 0.19.4, bitte Agents mit aktualisieren):
+  - Tasks sind strikt an das Projekt in der Adresse gebunden (kein Zugriff auf Tasks anderer Projekte per ID).
+  - Heartbeat und Kontext-Schnittstellen des Agents registrieren/lesen Workspaces nur noch für Projekte, in denen der Maschinenbesitzer Mitglied (oder Admin) ist; Agents deaktivierter Benutzer werden abgewiesen.
+  - Login und Agent-Enrollment haben ein Rate-Limit mit steigender Sperrzeit (429); E-Mail-/Passwortlänge begrenzt, Fehlversuche belasten das Audit-Log nur noch gebündelt.
+  - Der Long-Poll der Agents scannt nicht mehr bei jedem Takt die Befehls-Tabelle und gibt bei abgebrochener Verbindung keine Befehle mehr aus.
+  - Server-Monitore: Weiterleitungen werden Schritt für Schritt geprüft (max. 5), private/interne Adressen (auch IPv4-in-IPv6-Schreibweisen, Metadaten-Dienst, 198.18/15 u. a.) werden zuverlässig erkannt, Namensauflösungs-Fehler zählen als Fehler; Header mit Secrets werden bei Wechsel der Domain nicht mitgesendet.
+  - Maschinen-Bindung bei Monitoren, Backup-Jobs und Replikaten folgt der Workspace-Regel (eigene Maschine, Maschine eines Projektmitglieds, Admin); Backup-Quellen müssen in den Projekt-Workspaces liegen und Zielordner dürfen keine System- oder Zugangsdaten-Ordner sein.
+  - Manifest-Befehle (`install`, `deploy.install`) laufen nur noch, wenn sie auf der Allowlist stehen (npm/pnpm/yarn/bun install, `run build`, pip -r, composer, dotnet restore, go mod download, cargo fetch); alles andere wird übersprungen und gemeldet. npm/pnpm installieren mit `--ignore-scripts`.
+  - Server- und Agent-Updates: `npm ci --ignore-scripts` und bereinigte Umgebung (keine Passwörter/Tokens für Kindprozesse). Optional `DEVDECK_REQUIRE_SIGNED_UPDATES=1` verlangt einen signierten Commit (`git verify-commit`).
+  - Klartext-HTTP: Das Session-Cookie ist automatisch `Secure` bei HTTPS (hinter Proxy `DEVDECK_TRUST_PROXY=1`); Server und Agent warnen bei `http://` außerhalb von localhost, der Agent verweigert es mit `DEVDECK_REQUIRE_HTTPS=1`.
+  - Server und Agent fahren geordnet herunter (SIGTERM/SIGINT); der Agent stürzt bei Fehlern (z. B. Server nicht erreichbar) nicht mehr ab und wiederholt das Senden von Ergebnissen.
+  - Noch offen: Tunnel-Token von Remote-Desktop nicht mehr in der URL, DNS-Pinning bei HTTP-Monitoren, Beenden laufender Remote-Sitzungen beim Deaktivieren eines Benutzers, `trust proxy` für die Client-IP.
+
 ### Changed
 - **Dokumentation und Hilfe aktualisiert** (README, Anleitung, Hilfe-Seite, Umsetzungsstand): Funktionsliste um Monitoring, Remote-Desktop, Backup-Replikation, Patch-Installation und Pushen ergänzt; Projektmenü, „Doppelte bereinigen“, Sync bei abgewichenem Branch („Zusammenführen & syncen“) und Pushen beschrieben; der Pushen-Abschnitt der Hilfe steht jetzt im Kapitel „Workspaces“ statt bei den Maschinen.
 
