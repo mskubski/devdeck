@@ -241,6 +241,10 @@ Im Menü **Monitoring** überwacht DevDeck die Produktions- und Entwicklungsumge
 Bei jedem Projekt erkennt **„Vorschläge“** passende Monitore (Backup-Jobs, Repliken, Supabase aus dem Vault, Domains und Mail-Server aus der Architektur-Karte) und legt sie mit einem Klick an; weitere Monitore entstehen über **„Monitor hinzufügen“**.
 Interne Adressen (localhost, LAN) prüft ein Admin vom Server aus oder man wählt „Von Maschine aus prüfen“ (Agent ab 0.18.0). Produktion zählt voll, Entwicklung macht ein Projekt höchstens gelb.
 
+## 7e. Dashboard (Startseite)
+
+Nach der Anmeldung öffnet DevDeck das **Dashboard** (Menü ganz oben). Es zeigt oben Kacheln für Projekte, Maschinen, Monitoring und Backups (Admins zusätzlich den Server-Stand), darunter **„Braucht Aufmerksamkeit“** mit allem, was Handlungsbedarf hat, sowie Tabellen zu Projekten (Version, Code-Stand, offene Tasks, Monitoring, Backup), Maschinen, Backups (letzter und nächster Lauf) und Monitoring-Problemen. Jede Zeile ist ein Link in den passenden Bereich. Nicht-Admins sehen nur ihre eigenen Projekte und Maschinen. Die Ansicht aktualisiert sich alle 60 Sekunden oder per „Aktualisieren“.
+
 ## 8. Troubleshooting
 
 | Problem | Ursache / Lösung |

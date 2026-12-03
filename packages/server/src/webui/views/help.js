@@ -21,6 +21,16 @@ export async function renderHelp(el) {
         </ul>`,
     },
     {
+      id: 'dashboard',
+      icon: 'dashboard',
+      title: 'Dashboard',
+      body: `
+        <p>Das <strong>Dashboard</strong> ist die Startseite: Kacheln für Projekte, Maschinen, Monitoring und Backups, darunter <strong>Braucht Aufmerksamkeit</strong>
+        (Ausfälle, fehlgeschlagene oder überfällige Backups, offline Maschinen, Sicherheitsupdates, blockierte Workspaces). Die Tabellen zeigen je Projekt Version, Branch/Commit, offene Tasks und Known Issues,
+        Monitoring-Ampel und Backup-Status sowie Maschinen und Backup-Jobs mit letztem und nächstem Lauf. Jede Zeile führt direkt in den passenden Bereich.
+        Nicht-Admins sehen nur ihre Projekte und Maschinen; System-Backups und der Server-Stand sind nur für Admins sichtbar.</p>`,
+    },
+    {
       id: 'projekte',
       icon: 'folder',
       title: 'Projekte & Rollen',
