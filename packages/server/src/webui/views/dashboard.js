@@ -1,6 +1,7 @@
 import { get, state } from '../lib/api.js';
 import { $, esc, fmtDate, timeAgo } from '../lib/ui.js';
 import { icon } from '../lib/icons.js';
+import { appsCell } from './project/apps.js';
 
 /** Dashboard (Startseite): Projekte, Maschinen, Backups und Monitoring auf einen Blick – jede Zeile führt in den passenden Bereich. */
 
@@ -80,7 +81,7 @@ function backupCell(p) {
 }
 
 function projectRows(list) {
-  if (!list.length) return `<tr><td colspan="6"><div class="empty-state"><div class="icon">${icon('folder', { size: 32 })}</div>Noch keine Projekte.</div></td></tr>`;
+  if (!list.length) return `<tr><td colspan="7"><div class="empty-state"><div class="icon">${icon('folder', { size: 32 })}</div>Noch keine Projekte.</div></td></tr>`;
   return list.map((p) => `
     <tr>
       <td>
@@ -88,6 +89,7 @@ function projectRows(list) {
         <div class="text-sm muted dash-clip" title="${esc(p.description ?? '')}">${esc(p.description || p.repo_remote || '–')}</div>
       </td>
       <td>${versionCell(p)}</td>
+      <td>${appsCell(p)}</td>
       <td>${codeCell(p)}</td>
       <td class="text-sm">
         <a class="link" href="${shortHref(p.href)}?tab=tasks" title="Offene Tasks">${n(p.open_tasks)} Task${p.open_tasks === 1 ? '' : 's'}</a>
@@ -188,7 +190,7 @@ function render(el, d, admin) {
     <div class="card">
       <div class="card-head"><h2>${icon('folder', { size: 18 })} Projekte</h2><a class="link text-sm" href="#/projects">Alle Projekte</a></div>
       <div class="table-wrap"><table class="dash-table">
-        <thead><tr><th>Projekt</th><th>Version</th><th>Stand im Code</th><th>Offen</th><th>Monitoring</th><th>Backup</th></tr></thead>
+        <thead><tr><th>Projekt</th><th>Version</th><th>Apps</th><th>Stand im Code</th><th>Offen</th><th>Monitoring</th><th>Backup</th></tr></thead>
         <tbody>${projectRows(d.projects)}</tbody></table></div>
     </div>
     <div class="card">

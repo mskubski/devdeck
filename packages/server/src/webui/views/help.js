@@ -100,6 +100,7 @@ export async function renderHelp(el) {
           <tr><td><strong>Secrets</strong></td><td>Zugangsdaten und Secret-Dateien, verschlüsselt im Vault, getrennt nach development/staging/production (siehe „Secrets &amp; DevDeck Vault“).</td><td>maintainer</td></tr>
           <tr><td><strong>Workspaces</strong></td><td>Die Arbeitskopien des Projekts auf den Maschinen: Prüfen, Sync, Pushen, Importieren, Provision, Deploy, Bearbeiten, Entfernen (siehe „Workspaces“).</td><td>developer (Pushen/Import/Deploy/Entfernen: maintainer)</td></tr>
           <tr><td><strong>Integrationen</strong></td><td>Konnektoren zu externen Diensten (derzeit GitHub). Das Zugangs-Token liegt als Secret im Vault und wird nur serverseitig benutzt; „Prüfen“ testet die Verbindung.</td><td>maintainer</td></tr>
+          <tr><td><strong>Apps</strong></td><td>Android- und iOS-Apps des Projekts mit allen Versionen: Build-Nummer, Kanal, Status (In Entwicklung, Intern, Beta/TestFlight, In Prüfung, Rollout, Veröffentlicht, Abgelehnt), Ablageort der Builds, Store-Link und Changelog-Eintrag. Von Hand pflegen oder per „Aus Store abrufen“ (Google Play Service-Account bzw. App Store Connect .p8 + Issuer-ID + Key-ID, nur lesend, Zugang als Secret im Vault). Die aktuelle Version steht in der Projektliste und im Dashboard.</td><td>maintainer</td></tr>
           <tr><td><strong>Backups</strong></td><td>Sicherung der Projektdaten (Datenbank, Storage, SQLite-Dateien, Datenordner) auf einer eingetragenen Maschine – siehe „Projekt-Backups“.</td><td>Einrichten/Sichern: maintainer · Restore: owner</td></tr>
           <tr><td><strong>Backup-Log</strong></td><td>Verlauf aller Backup- und Restore-Läufe mit Fehlermeldungen – auch geplante Backups, die nicht starten konnten (z. B. Maschine offline), und fehlgeschlagene Agent-Aufträge. Filter „nur Fehler“.</td><td>– (automatisch)</td></tr>
           <tr><td><strong>Sync-Log</strong></td><td>Verlauf aller Sync-, Push-, Provision- und Deploy-Aufträge mit Maschine, Pfad, Status und – bei Fehlern – der genauen Meldung. Scheitert der letzte Sync eines Workspaces an einem abgewichenen Branch, steht hier der Knopf „Zusammenführen &amp; syncen“.</td><td>– (automatisch)</td></tr>
@@ -520,7 +521,7 @@ npm run build</pre>
         <p>Diese Teile der Spezifikation sind als Zielbild dokumentiert, aber in dieser Version noch nicht
         umgesetzt – damit das vorhandene Fundament stabil bleibt, statt halbfertige Funktionen auszuliefern:</p>
         <ul>
-          <li><strong>Weitere Service-Integrationen</strong> (GitLab, Supabase, Vercel, Brevo, Apple, Google Play, IONOS) –
+          <li><strong>Weitere Service-Integrationen</strong> (GitLab, Supabase, Vercel, Brevo, IONOS) –
             GitHub ist als erster Konnektor umgesetzt (Tab „Integrationen“), weitere folgen nach Bedarf.</li>
         </ul>`,
     },

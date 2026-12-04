@@ -1,5 +1,6 @@
 import { isAgentOutdated, nextScheduledRun, normalizeBackupSchedule, type BackupSchedule } from '@devdeck/shared';
 import type { AppContext } from '../context.js';
+import { appSummaries, type AppSummary } from './projectApps.js';
 import { monitorDtos, projectMonitoring, visibleMonitors, type ProjectMonitoring } from './monitoring.js';
 
 /**
@@ -12,7 +13,7 @@ type Severity = 'bad' | 'warn' | 'info';
 
 export interface DashboardAttention {
   severity: Severity;
-  kind: 'monitoring' | 'backup' | 'machine' | 'patches' | 'workspace' | 'agent';
+  kind: 'monitoring' | 'app' | 'backup' | 'machine' | 'patches' | 'workspace' | 'agent';
   title: string;
   detail: string;
   href: string;
@@ -48,6 +49,7 @@ export interface DashboardProject {
     primary: { branch: string | null; commit: string | null; machine: string | null; status: string } | null;
   };
   monitoring: ProjectMonitoring;
+  apps: AppSummary[];
   backups: {
     jobs: number;
     enabled: number;
@@ -282,6 +284,7 @@ export function buildDashboard(ctx: AppContext, user: { id: string; system_role:
 
   // ── Monitoring ──
   const mon = projectMonitoring(ctx, ids);
+  const appsByProject = appSummaries(ctx, ids);
   const monitorRows = visibleMonitors(ctx, user).filter((m) => m.enabled === 1);
   const effective = (m: { status: string; severity_cap: string; environment: string }): string => (m.status === 'error' && (m.severity_cap === 'warn' || m.environment !== 'prod') ? 'warn' : m.status);
   const monCounts = { ok: 0, warn: 0, error: 0 };
@@ -345,6 +348,7 @@ export function buildDashboard(ctx: AppContext, user: { id: string; system_role:
         primary: primary ? { branch: primary.branch, commit: primary.commit, machine: primary.machine, status: primary.status } : null,
       },
       monitoring: mon.get(p.id) ?? { status: 'none', total: 0, ok: 0, warn: 0, error: 0, unknown: 0 },
+      apps: appsByProject.get(p.id) ?? [],
       backups: { jobs: myJobs.length, enabled: active.length, state, last_run_at: newestRun, last_success_at: newestOk, problems },
       href: `#/projects/${p.id}`,
     };
@@ -416,6 +420,13 @@ export function buildDashboard(ctx: AppContext, user: { id: string; system_role:
       detail: [m.project?.name, m.message].filter(Boolean).join(' · '),
       href: m.href,
     });
+  }
+  for (const p of projects) {
+    for (const a of p.apps) {
+      if (a.latest?.status === 'rejected') {
+        attention.push({ severity: 'warn', kind: 'app', title: `App abgelehnt: ${a.name} ${a.latest.version}`, detail: p.name, href: `${p.href}?tab=apps` });
+      }
+    }
   }
   for (const j of jobs.filter(isProblem)) {
     attention.push({
