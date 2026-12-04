@@ -21,6 +21,7 @@ import { runScheduledBackup } from './services/backups.js';
 import { runBackupScheduleTick } from './services/projectBackups.js';
 import { pruneMachineLogs } from './services/machineLogs.js';
 import { runAllIssueSyncs } from './services/issueSync.js';
+import { runAppAutoSync } from './services/projectApps.js';
 import { VaultService } from './vault/vault.js';
 
 export interface RunningServer {
@@ -178,6 +179,9 @@ export async function startServer(
   // GitHub-Issue-Abgleich (nur für Projekte mit aktiviertem Abgleich): alle 5 Minuten; lokale Änderungen stoßen ihn zusätzlich sofort an
   const issueSyncTimer = setInterval(() => void runAllIssueSyncs(ctx).catch((err) => console.error('[DevDeck] Issue-Abgleich fehlgeschlagen:', err)), 5 * 60_000);
   issueSyncTimer.unref();
+  // Automatischer Store-Abgleich der Apps (Google Play / App Store Connect): alle 15 Minuten fällige Apps abrufen
+  const appSyncTimer = setInterval(() => void runAppAutoSync(ctx).catch((err) => console.error('[DevDeck] App-Abgleich fehlgeschlagen:', err)), 15 * 60_000);
+  appSyncTimer.unref();
   // Backup-Scheduler: stündlich prüfen, ob das Intervall (Default 24 h) verstrichen ist
   const backupTimer = setInterval(() => {
     try {
@@ -222,6 +226,7 @@ export async function startServer(
       clearInterval(backupTimer);
       clearInterval(logTimer);
       clearInterval(issueSyncTimer);
+      clearInterval(appSyncTimer);
       clearInterval(statusTimer);
       clearInterval(replicaTimer);
       clearInterval(monitorTimer);

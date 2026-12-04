@@ -44,7 +44,8 @@ function releaseRows(app, canEdit) {
 function appCard(app, canEdit) {
   const s = app.store;
   const sync = s.configured
-    ? `<span class="text-sm ${s.last_ok === false ? 'error' : 'muted'}">${s.last_sync_at ? `Store-Abruf ${esc(timeAgo(s.last_sync_at))}: ${esc(s.last_message || '')}` : 'Store-Zugang hinterlegt – noch nicht abgerufen'}</span>`
+    ? `<span class="text-sm ${s.last_ok === false ? 'error' : 'muted'}">${s.last_sync_at ? `Store-Abruf ${esc(timeAgo(s.last_sync_at))}: ${esc(s.last_message || '')}` : 'Store-Zugang hinterlegt – noch nicht abgerufen'}</span>
+       <span class="badge ${s.auto_sync ? 'ok' : ''}" title="${s.auto_sync ? 'Wird automatisch alle 6 Stunden abgeglichen' : 'Automatischer Abgleich ist aus'}">${s.auto_sync ? 'Automatisch (alle 6 Std.)' : 'Automatik aus'}</span>`
     : '<span class="text-sm muted">Nur manuell gepflegt (kein Store-Zugang hinterlegt)</span>';
   return `
     <div class="card app-card" data-app-card="${esc(app.id)}">
@@ -85,7 +86,7 @@ export async function renderApps(el, project) {
 
   el.innerHTML = `
     <div class="card">
-      <div class="card-head"><h2>Apps</h2>${canEdit ? `<button class="btn sm" id="btn-new-app">${icon('plus')}App hinzufügen</button>` : ''}</div>
+      <div class="card-head"><h2>Apps</h2>${canEdit ? `<div class="page-actions"><button class="btn ghost sm" id="btn-import" title="Apps und Versionen aus JSON übernehmen">${icon('upload', { size: 14 })}Importieren</button><button class="btn sm" id="btn-new-app">${icon('plus')}App hinzufügen</button></div>` : ''}</div>
       <p class="muted text-sm">Android- und iOS-Apps des Projekts: alle Versionen mit Build-Nummer, Status (z. B. in Prüfung, Rollout, veröffentlicht), Ablageort der Builds und Link zum Store-Eintrag.
         Die Einträge lassen sich von Hand pflegen oder – mit hinterlegtem Store-Zugang aus dem Vault – per Knopfdruck aus Google Play bzw. App Store Connect abrufen (nur lesend).
         Die aktuell veröffentlichte Version erscheint in der Projektübersicht und im Dashboard.</p>
@@ -100,6 +101,7 @@ export async function renderApps(el, project) {
     <label>Paketname / Bundle-ID <input name="bundle_id" required maxlength="200" placeholder="de.firma.app" value="${esc(app?.bundle_id ?? '')}" /></label>
     <label>Link zum Store-Eintrag <input name="store_url" maxlength="500" placeholder="https://…" value="${esc(app?.store_url ?? '')}" /></label>
     <fieldset class="stack"><legend class="muted text-sm">Optional: Abruf aus dem Store</legend>
+      <label class="toggle"><input type="checkbox" role="switch" name="auto_sync" value="1" ${app && !app.store.auto_sync ? '' : 'checked'}><span class="track"></span>Automatisch alle 6 Stunden abgleichen</label>
       <label>Zugang (Secret im Vault)
         <select name="store_secret_id">${secretOptions(app?.store.secret_id)}</select>
         <span class="muted text-sm">Google Play: Service-Account-JSON. App Store Connect: Inhalt der .p8-Datei. Nur lesende Rolle vergeben.</span></label>
@@ -120,7 +122,7 @@ export async function renderApps(el, project) {
     <label>Notizen <textarea name="notes" rows="2" maxlength="4000">${esc(r?.notes ?? '')}</textarea></label>`;
 
   const appPayload = (d, isNew) => {
-    const body = { name: d.name, bundle_id: d.bundle_id, store_url: d.store_url || null, store_secret_id: d.store_secret_id || null, issuer_id: d.issuer_id || null, key_id: d.key_id || null };
+    const body = { auto_sync: d.auto_sync === '1', name: d.name, bundle_id: d.bundle_id, store_url: d.store_url || null, store_secret_id: d.store_secret_id || null, issuer_id: d.issuer_id || null, key_id: d.key_id || null };
     if (isNew) body.platform = d.platform;
     return body;
   };
@@ -130,6 +132,36 @@ export async function renderApps(el, project) {
     store_url: d.store_url || null, changelog_entry_id: d.changelog_entry_id || null, released_at: d.released_at || null, notes: d.notes || null,
   });
 
+  $('#btn-import', el)?.addEventListener('click', async () => {
+    const res = await formModal({
+      title: 'Apps aus JSON importieren', submitLabel: 'Importieren',
+      bodyHtml: `<p class="muted text-sm">Fügt Apps samt Versionen ein. Format: <code>{"apps":[{"platform":"android","name":"…","bundle_id":"…","store_url":"…","releases":[{"version":"1.0.0","build_number":"10","channel":"production","status":"released","released_at":"2026-01-31","build_location":"…","notes":"…"}]}]}</code>. Vorhandene Apps (gleiche Plattform und Bundle-ID) werden ergänzt, nicht doppelt angelegt.</p>
+        <label>JSON <textarea name="json" rows="12" required spellcheck="false" class="mono"></textarea></label>`,
+    });
+    if (!res) return;
+    let data;
+    try { data = JSON.parse(res.data.json); } catch { setModalError(res.root, 'Das ist kein gültiges JSON'); return; }
+    if (!Array.isArray(data?.apps)) { setModalError(res.root, 'Erwartet wird {"apps":[…]}'); return; }
+    try {
+      let nApps = 0; let nRel = 0;
+      for (const a of data.apps) {
+        let app = apps.find((x) => x.platform === a.platform && x.bundle_id === a.bundle_id);
+        if (!app) {
+          app = await post(`/api/projects/${project.id}/apps`, { platform: a.platform, name: a.name, bundle_id: a.bundle_id, store_url: a.store_url || null });
+          apps.push({ ...app, releases: [] });
+          nApps += 1;
+        }
+        const have = new Set((apps.find((x) => x.id === app.id)?.releases ?? []).map((r) => `${r.version}|${r.build_number ?? ''}|${r.channel}`));
+        for (const r of a.releases ?? []) {
+          const key = `${r.version}|${r.build_number ?? ''}|${r.channel ?? 'production'}`;
+          if (have.has(key)) continue;
+          await post(`/api/projects/${project.id}/apps/${app.id}/releases`, r);
+          have.add(key); nRel += 1;
+        }
+      }
+      closeModal(); toast(`${nApps} App(s) und ${nRel} Version(en) importiert`, 'success'); refresh();
+    } catch (err) { setModalError(res.root, err.message); }
+  });
   $('#btn-new-app', el)?.addEventListener('click', async () => {
     const res = await formModal({ title: 'App hinzufügen', submitLabel: 'Anlegen', bodyHtml: appForm(null) });
     if (!res) return;

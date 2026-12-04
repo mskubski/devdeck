@@ -21,6 +21,7 @@ export interface AppRow {
   store_last_sync_at: string | null;
   store_last_ok: number | null;
   store_last_message: string | null;
+  store_auto_sync: number;
   created_by: string | null;
   created_at: string;
 }
@@ -77,12 +78,14 @@ export interface AppSummary {
   current: AppVersionRef | null;
   /** Neuere Version in Arbeit/Test/Prüfung (z. B. Beta oder In Prüfung). */
   latest: AppVersionRef | null;
+  /** Fehlermeldung des letzten (automatischen) Store-Abgleichs, sonst null. */
+  store_failed: string | null;
 }
 
 export interface AppDto extends AppSummary {
   bundle_id: string;
   store_url: string | null;
-  store: { configured: boolean; issuer_id: string | null; key_id: string | null; secret_id: string | null; last_sync_at: string | null; last_ok: boolean | null; last_message: string | null };
+  store: { configured: boolean; auto_sync: boolean; issuer_id: string | null; key_id: string | null; secret_id: string | null; last_sync_at: string | null; last_ok: boolean | null; last_message: string | null };
   releases: ReleaseDto[];
 }
 
@@ -169,8 +172,10 @@ export function appDto(ctx: AppContext, row: AppRow): AppDto {
     bundle_id: row.bundle_id,
     store_url: row.store_url,
     ...pickVersions(rels),
+    store_failed: row.store_secret_id && row.store_last_ok === 0 ? row.store_last_message ?? 'Fehler' : null,
     store: {
       configured: !!row.store_secret_id,
+      auto_sync: row.store_auto_sync === 1,
       issuer_id: cfg.issuer_id ?? null,
       key_id: cfg.key_id ?? null,
       secret_id: row.store_secret_id,
@@ -195,7 +200,7 @@ export function appSummaries(ctx: AppContext, projectIds: string[]): Map<string,
   for (const r of rels) byApp.set(r.app_id, [...(byApp.get(r.app_id) ?? []), r]);
   for (const a of apps) {
     const list = out.get(a.project_id) ?? [];
-    list.push({ id: a.id, platform: a.platform, name: a.name, ...pickVersions(byApp.get(a.id) ?? []) });
+    list.push({ id: a.id, platform: a.platform, name: a.name, ...pickVersions(byApp.get(a.id) ?? []), store_failed: a.store_secret_id && a.store_last_ok === 0 ? a.store_last_message ?? 'Fehler' : null });
     out.set(a.project_id, list);
   }
   return out;
@@ -271,4 +276,32 @@ export async function syncAppFromStore(ctx: AppContext, row: AppRow): Promise<St
   const message = `${result.releases.length} Einträge abgerufen (${added} neu, ${updated} aktualisiert)`;
   saveSyncState(ctx, row.id, true, message);
   return { ok: true, message, added, updated };
+}
+
+/** Wie oft der automatische Store-Abgleich je App läuft. */
+export const APP_SYNC_INTERVAL_MS = 6 * 3_600_000;
+
+/**
+ * Automatischer Store-Abgleich: ruft alle Apps mit Store-Zugang und eingeschaltetem Abgleich ab, deren letzter Abruf
+ * länger als das Intervall zurückliegt (auch nach Fehlern – kein Dauerfeuer gegen die Store-APIs). Läuft nacheinander.
+ * Gibt die Zahl der abgerufenen Apps zurück.
+ */
+export async function runAppAutoSync(ctx: AppContext, now = Date.now()): Promise<number> {
+  const due = ctx.db
+    .all<AppRow>(
+      `SELECT a.* FROM project_apps a JOIN projects p ON p.id = a.project_id
+       WHERE a.store_secret_id IS NOT NULL AND a.store_auto_sync = 1 AND p.deleted_at IS NULL`,
+    )
+    .filter((a) => !a.store_last_sync_at || now - new Date(a.store_last_sync_at).getTime() >= APP_SYNC_INTERVAL_MS);
+  let done = 0;
+  for (const app of due) {
+    try {
+      await syncAppFromStore(ctx, app);
+    } catch (err) {
+      // z. B. Secret ohne Wert: als Fehlschlag vermerken, damit es sichtbar wird und nicht bei jedem Takt neu versucht wird
+      saveSyncState(ctx, app.id, false, (err as Error).message);
+    }
+    done += 1;
+  }
+  return done;
 }
