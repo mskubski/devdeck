@@ -111,7 +111,9 @@ curl http://localhost:8080/api/health
 ### Die Tabs eines Projekts
 
 Übersicht (Kennzahlen, Projektinfo, Architektur-Karte) · Mitglieder (Rollen) · Tasks (Aufgaben, Priorität 1–5) · **Entscheidungen** · Changelog · Known Issues · Verlauf ·
-Sessions · Secrets · Workspaces · Integrationen · Backups · Backup-Log · Sync-Log. Eine ausführliche Beschreibung jedes Tabs steht in der Hilfe unter „Die Tabs eines Projekts“.
+Sessions · Secrets · Workspaces · Integrationen · **Apps** · Backups · Backup-Log · Sync-Log. Eine ausführliche Beschreibung jedes Tabs steht in der Hilfe unter „Die Tabs eines Projekts“.
+
+**Apps:** Im Tab „Apps“ erfasst du die Android- und iOS-Apps eines Projekts mit allen Versionen: Version, Build-Nummer, Kanal, Status (In Entwicklung, Intern, Beta/TestFlight, In Prüfung, Rollout %, Veröffentlicht, Abgelehnt), Ablageort des Builds, Store-Link und Changelog-Eintrag. Alles lässt sich von Hand pflegen (maintainer). Optional ruft **„Aus Store abrufen“** den Stand aus Google Play (Secret mit Service-Account-JSON, nur lesende Rolle) bzw. App Store Connect (Secret mit .p8-Inhalt plus Issuer-ID und Key-ID) ab. Die aktuell veröffentlichte Version steht in der Projektliste und im Dashboard.
 
 **Projektmenü:** Links vom Projektnamen öffnet das Menü-Symbol eine Liste aller Bereiche, damit du nicht in der Tab-Leiste scrollen musst (die Leiste bleibt zusätzlich bestehen).
 

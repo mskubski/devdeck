@@ -26,6 +26,7 @@ import {
 import { slugify } from '../auth/tokens.js';
 import { audit } from '../services/audit.js';
 import { projectMonitoring } from '../services/monitoring.js';
+import { appSummaries } from '../services/projectApps.js';
 import { deletePreview, listDeleted, purgeProject, restoreProject, softDeleteProject } from '../services/projectDelete.js';
 
 function toProjectDto(p: ProjectRecord, role?: ProjectRole): ProjectDto {
@@ -71,6 +72,7 @@ export function projectRoutes(ctx: AppContext): Router {
               user.id,
             );
       const mon = projectMonitoring(ctx, rows.map((p) => p.id));
+      const apps = appSummaries(ctx, rows.map((p) => p.id));
       res.json({
         data: rows.map((p) => ({
           ...toProjectDto(
@@ -79,6 +81,7 @@ export function projectRoutes(ctx: AppContext): Router {
               (user.system_role === 'admin' ? 'owner' : undefined),
           ),
           monitoring: mon.get(p.id),
+          apps: apps.get(p.id) ?? [],
         })),
       });
     }),

@@ -591,6 +591,46 @@ const MIGRATIONS: string[] = [
   ALTER TABLE machines ADD COLUMN remote_json TEXT;
   ALTER TABLE machines ADD COLUMN remote_secret_ref TEXT;
   `,
+  // v24: Apps (Google Play / App Store) je Projekt mit Versionen/Builds; optional Store-Abruf über Zugangsdaten im Vault
+  `
+  CREATE TABLE project_apps (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    platform TEXT NOT NULL,
+    name TEXT NOT NULL,
+    bundle_id TEXT NOT NULL,
+    store_url TEXT,
+    store_config_json TEXT NOT NULL DEFAULT '{}',
+    store_secret_id TEXT REFERENCES secrets(id) ON DELETE SET NULL,
+    store_last_sync_at TEXT,
+    store_last_ok INTEGER,
+    store_last_message TEXT,
+    created_by TEXT REFERENCES users(id),
+    created_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_project_apps_project ON project_apps(project_id);
+  CREATE TABLE app_releases (
+    id TEXT PRIMARY KEY,
+    app_id TEXT NOT NULL REFERENCES project_apps(id) ON DELETE CASCADE,
+    version TEXT NOT NULL,
+    build_number TEXT,
+    channel TEXT NOT NULL DEFAULT 'production',
+    status TEXT NOT NULL DEFAULT 'development',
+    rollout_percent REAL,
+    build_location TEXT,
+    store_url TEXT,
+    notes TEXT,
+    changelog_entry_id TEXT REFERENCES changelog_entries(id) ON DELETE SET NULL,
+    released_at TEXT,
+    source TEXT NOT NULL DEFAULT 'manual',
+    external_id TEXT,
+    created_by TEXT REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE INDEX idx_app_releases_app ON app_releases(app_id, created_at);
+  CREATE UNIQUE INDEX idx_app_releases_external ON app_releases(app_id, source, external_id) WHERE external_id IS NOT NULL;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

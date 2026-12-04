@@ -2,6 +2,7 @@ import { get, post, del } from '../lib/api.js';
 import { $, $$, esc, fmtDate, toast, confirmModal, openModal, closeModal, setModalError } from '../lib/ui.js';
 import { state } from '../lib/api.js';
 import { icon } from '../lib/icons.js';
+import { appsCell } from './project/apps.js';
 
 const MON_LABEL = { ok: 'OK', warn: 'Warnung', error: 'Ausfall', unknown: 'unbekannt' };
 const MON_CLASS = { ok: 'ok', warn: 'warn', error: 'bad', unknown: 'unknown' };
@@ -28,6 +29,7 @@ export async function renderProjects(el) {
       <td class="muted">${esc(p.description || '–')}</td>
       <td class="muted mono text-sm">${esc(p.repo_remote || '–')}</td>
       <td class="muted text-sm">${fmtDate(p.created_at)}</td>
+      <td>${appsCell(p)}</td>
       <td>${monitoringCell(p)}</td>
     </tr>`).join('');
 
@@ -42,8 +44,8 @@ export async function renderProjects(el) {
     <div class="card">
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Name</th><th>Rolle</th><th>Beschreibung</th><th>Repository</th><th>Erstellt</th><th>Monitoring</th></tr></thead>
-          <tbody>${rows || '<tr><td colspan="6"><div class="empty-state"><div class="icon">' + icon('folder', { size: 32 }) + '</div>Noch keine Projekte.</div></td></tr>'}</tbody>
+          <thead><tr><th>Name</th><th>Rolle</th><th>Beschreibung</th><th>Repository</th><th>Erstellt</th><th>Apps</th><th>Monitoring</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="7"><div class="empty-state"><div class="icon">' + icon('folder', { size: 32 }) + '</div>Noch keine Projekte.</div></td></tr>'}</tbody>
         </table>
       </div>
     </div>
