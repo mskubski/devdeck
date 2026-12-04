@@ -631,6 +631,10 @@ const MIGRATIONS: string[] = [
   CREATE INDEX idx_app_releases_app ON app_releases(app_id, created_at);
   CREATE UNIQUE INDEX idx_app_releases_external ON app_releases(app_id, source, external_id) WHERE external_id IS NOT NULL;
   `,
+  // v25: automatischer Store-Abgleich je App (Standard: an, sobald ein Store-Zugang hinterlegt ist)
+  `
+  ALTER TABLE project_apps ADD COLUMN store_auto_sync INTEGER NOT NULL DEFAULT 1;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

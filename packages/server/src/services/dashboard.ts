@@ -423,6 +423,9 @@ export function buildDashboard(ctx: AppContext, user: { id: string; system_role:
   }
   for (const p of projects) {
     for (const a of p.apps) {
+      if (a.store_failed) {
+        attention.push({ severity: 'warn', kind: 'app', title: `Store-Abgleich fehlgeschlagen: ${a.name}`, detail: [p.name, a.store_failed].join(' · '), href: `${p.href}?tab=apps` });
+      }
       if (a.latest?.status === 'rejected') {
         attention.push({ severity: 'warn', kind: 'app', title: `App abgelehnt: ${a.name} ${a.latest.version}`, detail: p.name, href: `${p.href}?tab=apps` });
       }

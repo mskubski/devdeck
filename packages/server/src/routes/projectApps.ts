@@ -83,11 +83,12 @@ export function projectAppRoutes(ctx: AppContext): Router {
       const storeUrl = httpUrl(optionalString(req.body, 'store_url', 500), 'Store-Link');
       const secretId = secretFor(req, optionalString(req.body, 'store_secret_id', 100));
       const cfg = { issuer_id: clip(optionalString(req.body, 'issuer_id', 100), 100), key_id: clip(optionalString(req.body, 'key_id', 100), 100) };
+      const autoSync = (req.body as Record<string, unknown>).auto_sync === false ? 0 : 1;
       const id = randomUUID();
       db.run(
-        `INSERT INTO project_apps (id, project_id, platform, name, bundle_id, store_url, store_config_json, store_secret_id, created_by, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        id, req.project!.id, platform, name, bundleId, storeUrl, JSON.stringify(cfg), secretId, req.user!.id, new Date().toISOString(),
+        `INSERT INTO project_apps (id, project_id, platform, name, bundle_id, store_url, store_config_json, store_secret_id, store_auto_sync, created_by, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, req.project!.id, platform, name, bundleId, storeUrl, JSON.stringify(cfg), secretId, autoSync, req.user!.id, new Date().toISOString(),
       );
       log(req, 'app.create', id, { platform, name, bundle_id: bundleId });
       res.status(201).json({ data: appDto(ctx, getApp(ctx, req.project!.id, id)) });
@@ -108,12 +109,13 @@ export function projectAppRoutes(ctx: AppContext): Router {
       }
       const storeUrl = 'store_url' in body ? httpUrl(optionalString(body, 'store_url', 500), 'Store-Link') : row.store_url;
       const secretId = 'store_secret_id' in body ? secretFor(req, optionalString(body, 'store_secret_id', 100)) : row.store_secret_id;
+      const autoSync = 'auto_sync' in body ? (body.auto_sync === true ? 1 : 0) : row.store_auto_sync;
       const old = JSON.parse(row.store_config_json || '{}') as Record<string, string | null>;
       const cfg = {
         issuer_id: 'issuer_id' in body ? clip(optionalString(body, 'issuer_id', 100), 100) : old.issuer_id ?? null,
         key_id: 'key_id' in body ? clip(optionalString(body, 'key_id', 100), 100) : old.key_id ?? null,
       };
-      db.run('UPDATE project_apps SET name = ?, bundle_id = ?, store_url = ?, store_secret_id = ?, store_config_json = ? WHERE id = ?', name, bundleId, storeUrl, secretId, JSON.stringify(cfg), row.id);
+      db.run('UPDATE project_apps SET name = ?, bundle_id = ?, store_url = ?, store_secret_id = ?, store_config_json = ?, store_auto_sync = ? WHERE id = ?', name, bundleId, storeUrl, secretId, JSON.stringify(cfg), autoSync, row.id);
       log(req, 'app.update', row.id, { name, bundle_id: bundleId });
       res.json({ data: appDto(ctx, getApp(ctx, req.project!.id, row.id)) });
     }),
