@@ -5,6 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { randomInt } from 'node:crypto';
 import { AppError, type MachineRemote } from '@devdeck/shared';
+import { resolveExecutable, spawnEnv } from './executables.js';
+import { writeFileSafe } from './safeWrite.js';
 
 /**
  * Fernzugriff per VNC: erkennt, ob auf der Maschine ein VNC-Server läuft, und richtet bei Bedarf einen ein.
@@ -16,14 +18,24 @@ export const VNC_PORT_MIN = 5900;
 export const VNC_PORT_MAX = 5999;
 const BANNER = /^RFB \d{3}\.\d{3}\n/;
 
-export type Runner = (file: string, args: string[], opts?: { timeoutMs?: number }) => Promise<{ ok: boolean; stdout: string; stderr: string }>;
+/** `env` ergänzt die Umgebung des Prozesses, `input` wird auf stdin geschrieben – so landen Geheimnisse nie in der Kommandozeile. */
+export type Runner = (file: string, args: string[], opts?: { timeoutMs?: number; env?: Record<string, string>; input?: string }) => Promise<{ ok: boolean; stdout: string; stderr: string }>;
 
 /** Externes Programm ohne Shell ausführen; Fehler liefern ok=false statt zu werfen. */
 export const run: Runner = (file, args, opts = {}) =>
   new Promise((resolve) => {
-    execFile(file, args, { timeout: opts.timeoutMs ?? 20_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
-      resolve({ ok: !err, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
-    });
+    const child = execFile(
+      resolveExecutable(file) ?? file,
+      args,
+      { timeout: opts.timeoutMs ?? 20_000, windowsHide: true, maxBuffer: 4 * 1024 * 1024, env: spawnEnv(opts.env) },
+      (err, stdout, stderr) => {
+        resolve({ ok: !err, stdout: String(stdout ?? ''), stderr: String(stderr ?? '') });
+      },
+    );
+    if (opts.input !== undefined) {
+      child.stdin?.on('error', () => { /* Prozess hat früh beendet */ });
+      child.stdin?.end(opts.input);
+    }
   });
 
 /** Spricht auf host:port ein VNC-Server? Liefert die Begrüßung („RFB 003.008“) oder null. */
@@ -244,17 +256,40 @@ export function generateVncPassword(): string {
   return out;
 }
 
-export function windowsInstallArgs(password: string, controlPassword: string): string[] {
+/** Installationsbefehl ohne Passwörter (Kommandozeilen sind in der Prozessliste/im Installer-Log sichtbar); Passwörter setzt `windowsPasswordScript`. */
+export function windowsInstallArgs(): string[] {
   const props = [
     '/qn', '/norestart', 'ADDLOCAL=Server',
-    'SET_USEVNCAUTHENTICATION=1', 'VALUE_OF_USEVNCAUTHENTICATION=1',
-    'SET_PASSWORD=1', `VALUE_OF_PASSWORD=${password}`,
-    'SET_USECONTROLAUTHENTICATION=1', 'VALUE_OF_USECONTROLAUTHENTICATION=1',
-    'SET_CONTROLPASSWORD=1', `VALUE_OF_CONTROLPASSWORD=${controlPassword}`,
     'SET_ALLOWLOOPBACK=1', 'VALUE_OF_ALLOWLOOPBACK=1',
     'SET_LOOPBACKONLY=1', 'VALUE_OF_LOOPBACKONLY=1',
   ];
   return ['install', '-e', '--id', 'GlavSoft.TightVNC', '--silent', '--accept-package-agreements', '--accept-source-agreements', '--override', props.join(' ')];
+}
+
+/**
+ * PowerShell-Skript (wird über stdin übergeben; die Passwörter kommen aus den Umgebungsvariablen DEVDECK_VNC_PASSWORD und
+ * DEVDECK_VNC_CONTROL_PASSWORD): schreibt sie im VNC-üblichen DES-Format in die TightVNC-Registry und startet den Dienst neu.
+ */
+export function windowsPasswordScript(): string {
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    '$key = [byte[]](23,82,107,6,35,78,88,7)',
+    'function Protect-Vnc([string]$plain) {',
+    '  $b = New-Object byte[] 8',
+    '  $src = [System.Text.Encoding]::ASCII.GetBytes($plain)',
+    '  [Array]::Copy($src, $b, [Math]::Min(8, $src.Length))',
+    '  $des = New-Object System.Security.Cryptography.DESCryptoServiceProvider',
+    "  $des.Mode = 'ECB'; $des.Padding = 'None'; $des.Key = $key",
+    '  return ,($des.CreateEncryptor().TransformFinalBlock($b, 0, 8))',
+    '}',
+    "$reg = 'HKLM:\\SOFTWARE\\TightVNC\\Server'",
+    'if (-not (Test-Path $reg)) { New-Item -Path $reg -Force | Out-Null }',
+    "Set-ItemProperty -Path $reg -Name Password -Type Binary -Value (Protect-Vnc $env:DEVDECK_VNC_PASSWORD)",
+    "Set-ItemProperty -Path $reg -Name ControlPassword -Type Binary -Value (Protect-Vnc $env:DEVDECK_VNC_CONTROL_PASSWORD)",
+    "foreach ($n in 'UseVncAuthentication','UseControlAuthentication','AllowLoopback','LoopbackOnly') { Set-ItemProperty -Path $reg -Name $n -Type DWord -Value 1 }",
+    "Restart-Service -Name tvnserver -Force",
+    '',
+  ].join('\n');
 }
 
 export function x11vncUnit(display: string, passFile: string, port: number): string {
@@ -264,7 +299,7 @@ export function x11vncUnit(display: string, passFile: string, port: number): str
     'After=graphical-session.target',
     '',
     '[Service]',
-    `ExecStart=/usr/bin/env x11vnc -display ${display} -auth guess -rfbauth ${passFile} -rfbport ${port} -localhost -forever -shared -noxdamage -repeat`,
+    `ExecStart=/usr/bin/env x11vnc -display ${display} -auth guess -passwdfile ${passFile} -rfbport ${port} -localhost -forever -shared -noxdamage -repeat`,
     'Restart=on-failure',
     'RestartSec=5',
     '',
@@ -297,8 +332,15 @@ export async function installVnc(exec: Runner = run, plan?: { env: MachineRemote
   const password = generateVncPassword();
 
   if (process.platform === 'win32') {
-    const r = await exec('winget', windowsInstallArgs(password, generateVncPassword()), { timeoutMs: 10 * 60_000 });
+    const r = await exec('winget', windowsInstallArgs(), { timeoutMs: 10 * 60_000 });
     if (!r.ok) throw new AppError('INTERNAL', `winget-Installation fehlgeschlagen: ${(r.stderr || r.stdout).trim().slice(-300)}`);
+    // Passwörter nie in der Kommandozeile: Skript über stdin, Passwörter über die Umgebung des Kindprozesses
+    const pw = await exec('powershell', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', '-'], {
+      timeoutMs: 60_000,
+      input: windowsPasswordScript(),
+      env: { DEVDECK_VNC_PASSWORD: password, DEVDECK_VNC_CONTROL_PASSWORD: generateVncPassword() },
+    });
+    if (!pw.ok) throw new AppError('INTERNAL', `VNC-Passwort konnte nicht gesetzt werden: ${(pw.stderr || pw.stdout).trim().slice(-300)}`);
     if (!(await waitForVnc(5900, 30))) throw new AppError('INTERNAL', 'TightVNC wurde installiert, antwortet aber noch nicht auf Port 5900 (Dienst „TightVNC Server“ prüfen).');
     return { password, port: 5900, detail: 'TightVNC installiert (Dienst, nur lokal erreichbar)' };
   }
@@ -319,9 +361,8 @@ export async function installVnc(exec: Runner = run, plan?: { env: MachineRemote
   const dir = path.join(os.homedir(), '.devdeck');
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const passFile = path.join(dir, 'vnc.pass');
-  const stored = await exec('x11vnc', ['-storepasswd', password, passFile]);
-  if (!stored.ok) throw new AppError('INTERNAL', `VNC-Passwort konnte nicht abgelegt werden: ${stored.stderr.trim().slice(-200)}`);
-  fs.chmodSync(passFile, 0o600);
+  // Passwort nie als Argument (`x11vnc -storepasswd <pw>` wäre in der Prozessliste sichtbar): Datei (nur neu, 0600) + `-passwdfile`
+  writeFileSafe(dir, 'vnc.pass', `${password}\n`, { mode: 0o600 });
   const unitDir = path.join(os.homedir(), '.config', 'systemd', 'user');
   fs.mkdirSync(unitDir, { recursive: true });
   fs.writeFileSync(path.join(unitDir, 'devdeck-vnc.service'), x11vncUnit(process.env.DISPLAY || ':0', passFile, 5900));

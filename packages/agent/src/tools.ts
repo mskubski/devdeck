@@ -5,16 +5,19 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import type { ReadinessCheck } from '@devdeck/shared';
 import type { WorkspaceManifest } from './manifest.js';
+import { prepareCommand, resolveExecutable, spawnEnv } from './executables.js';
 
 const exec = promisify(execFile);
 
 async function run(cmd: string, args: string[], timeoutMs = 10_000): Promise<string | null> {
   try {
-    // Unter Windows sind npm & Co. .cmd-Dateien und brauchen eine Shell (feste Befehle, keine Nutzereingaben)
-    const { stdout } = await exec(cmd, args, {
+    // Absoluter Pfad aus PATH (ohne aktuelles Verzeichnis). Shell nur für .cmd/.bat unter Windows (npm & Co.; feste Befehle, keine Nutzereingaben)
+    const prepared = prepareCommand(cmd);
+    const { stdout } = await exec(prepared.file, args, {
       timeout: timeoutMs,
       windowsHide: true,
-      shell: process.platform === 'win32',
+      env: spawnEnv(),
+      ...(prepared.shell ? { shell: true } : {}),
     });
     return stdout.trim();
   } catch {
@@ -23,18 +26,7 @@ async function run(cmd: string, args: string[], timeoutMs = 10_000): Promise<str
 }
 
 function which(bin: string): boolean {
-  const pathEnv = process.env.PATH ?? '';
-  const exts = process.platform === 'win32' ? ['.exe', '.cmd', ''] : [''];
-  for (const dir of pathEnv.split(path.delimiter)) {
-    for (const ext of exts) {
-      try {
-        if (fs.existsSync(path.join(dir, `${bin}${ext}`))) return true;
-      } catch {
-        /* ungültiger PATH-Eintrag ignorieren */
-      }
-    }
-  }
-  return false;
+  return resolveExecutable(bin) !== null;
 }
 
 /**

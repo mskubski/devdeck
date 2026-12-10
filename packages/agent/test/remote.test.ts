@@ -117,14 +117,14 @@ describe('VNC einrichten: was ist möglich?', () => {
     const a = generateVncPassword();
     expect(a).toMatch(/^[A-Za-z0-9]{8}$/);
     expect(generateVncPassword()).not.toBe(a);
-    const args = windowsInstallArgs('Abcd2345', 'Zyxw9876');
+    const args = windowsInstallArgs();
     expect(args.slice(0, 4)).toEqual(['install', '-e', '--id', 'GlavSoft.TightVNC']);
     const override = args[args.indexOf('--override') + 1]!;
     expect(override).toContain('VALUE_OF_LOOPBACKONLY=1');
-    expect(override).toContain('VALUE_OF_PASSWORD=Abcd2345');
+    expect(override).not.toMatch(/PASSWORD/);
     const unit = x11vncUnit(':0', '/home/u/.devdeck/vnc.pass', 5900);
     expect(unit).toContain('-localhost');
-    expect(unit).toContain('-rfbauth /home/u/.devdeck/vnc.pass');
+    expect(unit).toContain('-passwdfile /home/u/.devdeck/vnc.pass');
   });
 });
 

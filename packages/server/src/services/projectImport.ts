@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { taskKey, type ChangelogItem, type SecretItem, type TaskItem } from '@devdeck/shared';
 import type { AppContext } from '../context.js';
 import { audit } from './audit.js';
-import { createSecretRow, setSecretValue } from '../vault/secretOps.js';
+import { createSecretRow, retireVaultReference, setSecretValue } from '../vault/secretOps.js';
 
 export interface ImportSecret extends SecretItem {
   environment: string;
@@ -106,6 +106,7 @@ export function importProjectData(ctx: AppContext, input: ImportInput): ImportSu
   };
   if (input.dryRun) return summary;
 
+  const retired: Array<{ previous: string | null; current: string }> = [];
   db.transaction(() => {
     const now = new Date().toISOString();
     // Älteste zuerst, damit die Reihenfolge in der Historie stimmt
@@ -135,7 +136,8 @@ export function importProjectData(ctx: AppContext, input: ImportInput): ImportSu
             projectId: pid, name: p.s.name, environment: p.s.environment, userId: input.userId,
             description: `Importiert aus ${p.s.source ?? 'Datei'}`,
           });
-      setSecretValue(ctx, { projectId: pid, secretId, value: p.s.value });
+      const written = setSecretValue(ctx, { projectId: pid, secretId, value: p.s.value });
+      retired.push({ previous: written.previousReference, current: written.reference });
       audit(db, {
         actor_type: 'user', actor_id: input.userId, actor_label: input.actorLabel,
         action: p.hit ? 'secret.value.set' : 'secret.create', project_id: pid, machine_id: input.machineId ?? null,
@@ -154,5 +156,7 @@ export function importProjectData(ctx: AppContext, input: ImportInput): ImportSu
       },
     });
   });
+  // Erst nach dem Commit: abgelöste Vault-Zeilen entfernen (bei Rollback bleibt der alte Wert unangetastet)
+  for (const r of retired) retireVaultReference(ctx, r.previous, r.current);
   return summary;
 }

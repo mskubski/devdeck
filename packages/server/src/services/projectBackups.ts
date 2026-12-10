@@ -389,11 +389,16 @@ export function ingestReport(ctx: AppContext, machine: MachineRecord, raw: unkno
     const runId = str(r.run_id, 60);
     const run = runId ? db.get<BackupRow>('SELECT * FROM project_backups WHERE id = ? AND job_id = ?', runId, job.id) : undefined;
     if (!run || !status) throw new AppError('NOT_FOUND', 'Lauf nicht gefunden');
-    if (run.status === 'success' || run.status === 'failed') return; // späte Meldung eines bereits abgeschlossenen Laufs
+    // Vom Wächter als „kein Lebenszeichen“ markiert? Dann ist eine späte Meldung des Agenten trotzdem gültig.
+    const sweptRun = run.status === 'failed' && run.error === STUCK_MESSAGE;
+    if (run.status === 'success' || (run.status === 'failed' && !sweptRun)) return; // späte Meldung eines bereits abgeschlossenen Laufs
     if (status === 'running') {
-      db.run(`UPDATE project_backups SET status = 'running', progress = ?, updated_at = ? WHERE id = ?`, str(r.progress, 300), now, run.id);
+      // Ein als hängend markierter Lauf lebt wieder auf – aber nur, wenn inzwischen kein anderer Lauf desselben Jobs aktiv ist
+      if (sweptRun && activeRun(ctx, job.id)) return;
+      db.run(`UPDATE project_backups SET status = 'running', error = NULL, finished_at = NULL, progress = ?, updated_at = ? WHERE id = ?`, str(r.progress, 300), now, run.id);
       return;
     }
+    if (status === 'failed' && sweptRun) return; // bleibt fehlgeschlagen
     if (status === 'failed') {
       db.run(`UPDATE project_backups SET status = 'failed', error = ?, progress = NULL, updated_at = ?, finished_at = ? WHERE id = ?`, str(r.error, 1000) ?? 'Unbekannter Fehler', now, now, run.id);
       audit(db, { actor_type: 'agent', actor_id: machine.id, actor_label: machine.name, action: 'project.backup.finish', project_id: job.project_id, machine_id: machine.id, target_type: 'backup_job', target_id: job.id, result: 'failure', detail: { run_id: run.id, error: str(r.error, 300) } });
@@ -423,8 +428,14 @@ export function ingestReport(ctx: AppContext, machine: MachineRecord, raw: unkno
     const restoreId = str(r.restore_id, 60);
     const row = restoreId ? db.get<RestoreRow>('SELECT * FROM backup_restores WHERE id = ? AND job_id = ?', restoreId, job.id) : undefined;
     if (!row || !status) throw new AppError('NOT_FOUND', 'Restore nicht gefunden');
-    if (row.status !== 'running') return;
+    const sweptRestore = row.status === 'failed' && row.error === STUCK_MESSAGE;
+    if (row.status !== 'running' && !sweptRestore) return;
     if (status === 'running') {
+      if (sweptRestore) {
+        if (activeRun(ctx, job.id)) return;
+        db.run(`UPDATE backup_restores SET status = 'running', error = NULL, finished_at = NULL, progress = ?, updated_at = ? WHERE id = ?`, str(r.progress, 300), now, row.id);
+        return;
+      }
       db.run('UPDATE backup_restores SET progress = ?, updated_at = ? WHERE id = ?', str(r.progress, 300), now, row.id);
       return;
     }
@@ -438,11 +449,17 @@ export function ingestReport(ctx: AppContext, machine: MachineRecord, raw: unkno
   throw new AppError('VALIDATION', 'Unbekannte Meldungsart');
 }
 
-/** Hängende Läufe (Agent beendet/neu gestartet, ohne Ergebnis) nach 20 Minuten ohne Lebenszeichen als fehlgeschlagen markieren. */
+const STUCK_MESSAGE = 'Kein Lebenszeichen vom Agenten (Prozess vermutlich beendet oder neu gestartet)';
+
+/**
+ * Hängende Läufe (Agent beendet/neu gestartet, ohne Ergebnis) nach 20 Minuten ohne Lebenszeichen als fehlgeschlagen markieren.
+ * Gemessen wird ab der letzten Meldung (`updated_at`, wird bei jedem Fortschritt erneuert), nicht ab dem Start.
+ * Eine spätere Erfolgs-/Fortschrittsmeldung des Agenten wird in `ingestReport` trotzdem akzeptiert.
+ */
 export function sweepStuckBackups(ctx: AppContext, now = Date.now()): number {
   const cutoff = new Date(now - 20 * 60_000).toISOString();
   const at = new Date(now).toISOString();
-  const msg = 'Kein Lebenszeichen vom Agenten (Prozess vermutlich beendet oder neu gestartet)';
+  const msg = STUCK_MESSAGE;
   const a = ctx.db.run(
     `UPDATE project_backups SET status = 'failed', error = ?, progress = NULL, finished_at = ? WHERE status IN ('queued','running') AND updated_at < ?`,
     msg, at, cutoff,
@@ -754,12 +771,26 @@ export function backupLog(ctx: AppContext, projectId: string, limit = 200): Back
     out.push({ at: r.at, kind: 'restore', level: r.status === 'failed' ? 'error' : 'info', job: r.job, machine: r.machine,
       title: r.status === 'failed' ? 'Restore fehlgeschlagen' : 'Restore abgeschlossen', message: r.error ?? r.bundle_name });
   }
-  const cmds = ctx.db.all<{ at: string; action: string; status: string; error: string | null; job: string | null; machine: string | null }>(
-    `SELECT COALESCE(c.finished_at, c.created_at) AS at, c.action, c.status, c.error, j.name AS job, m.name AS machine
-     FROM agent_commands c JOIN backup_jobs j ON j.id = json_extract(c.payload_json, '$.job_id') LEFT JOIN machines m ON m.id = c.machine_id
-     WHERE j.project_id = ? AND c.action LIKE 'backup.%' AND c.status IN ('failed','expired') ORDER BY at DESC LIMIT ?`,
-    projectId, limit,
-  );
+  // Ohne json_extract-Join: Aufträge der Job-Maschinen einmal gefiltert holen (begrenzt) und im Speicher den Jobs zuordnen
+  const jobs = ctx.db.all<{ id: string; name: string; machine_id: string }>('SELECT id, name, machine_id FROM backup_jobs WHERE project_id = ?', projectId);
+  const jobById = new Map(jobs.map((j) => [j.id, j]));
+  const machineIds = [...new Set(jobs.map((j) => j.machine_id))];
+  const cmds: Array<{ at: string; action: string; status: string; error: string | null; job: string | null; machine: string | null }> = [];
+  if (jobs.length > 0) {
+    const machineNames = new Map(ctx.db.all<{ id: string; name: string }>(`SELECT id, name FROM machines WHERE id IN (${machineIds.map(() => '?').join(',')})`, ...machineIds).map((m) => [m.id, m.name]));
+    const rows = ctx.db.all<{ at: string; action: string; status: string; error: string | null; machine_id: string; payload_json: string | null }>(
+      `SELECT COALESCE(c.finished_at, c.created_at) AS at, c.action, c.status, c.error, c.machine_id, c.payload_json
+       FROM agent_commands c WHERE c.machine_id IN (${machineIds.map(() => '?').join(',')}) AND c.action LIKE 'backup.%' AND c.status IN ('failed','expired')
+       ORDER BY at DESC LIMIT ?`,
+      ...machineIds, limit * 5,
+    );
+    for (const c of rows) {
+      const jobId = (parse<{ job_id?: unknown } | null>(c.payload_json, null))?.job_id;
+      const job = typeof jobId === 'string' ? jobById.get(jobId) : undefined;
+      if (!job) continue;
+      cmds.push({ at: c.at, action: c.action, status: c.status, error: c.error, job: job.name, machine: machineNames.get(c.machine_id) ?? null });
+    }
+  }
   const names: Record<string, string> = { 'backup.run': 'Backup-Start', 'backup.scan': 'Ordner einlesen/Prüfen', 'backup.restore': 'Restore-Start', 'backup.detect': 'Erkennung' };
   for (const c of cmds) {
     out.push({ at: c.at, kind: 'agent', level: 'error', job: c.job, machine: c.machine,

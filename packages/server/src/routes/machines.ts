@@ -15,16 +15,28 @@ import { getProjectMembership, requireUser, type MachineRecord } from '../auth/m
 import { generateToken, hashToken } from '../auth/tokens.js';
 import { audit } from '../services/audit.js';
 import { enqueueCommand } from '../services/provisioning.js';
+import { endRemoteSessionsForMachine } from '../services/remoteRelay.js';
 import { sanitizeCustomFields } from '../services/inventory.js';
 import { LOG_RETENTION_DAYS } from '../services/machineLogs.js';
 
-/** Update lief „erfolgreich“, der Agent meldet aber noch eine ältere Version als die gebaute → Hinweis für die UI. */
-function updateWarning(db: Database, row: MachineRecord): string | null {
-  const last = db.get<{ finished_at: string | null; result_json: string | null }>(
-    `SELECT finished_at, result_json FROM agent_commands
-     WHERE machine_id = ? AND action = 'agent.update' AND status = 'done' ORDER BY finished_at DESC LIMIT 1`,
-    row.id,
+type LastUpdate = { finished_at: string | null; result_json: string | null };
+
+/** Letztes erfolgreiches agent.update je Maschine in einer einzigen Abfrage (statt eine Abfrage je Maschine). */
+function lastUpdates(db: Database, ids: string[]): Map<string, LastUpdate> {
+  const map = new Map<string, LastUpdate>();
+  if (ids.length === 0) return map;
+  const rows = db.all<LastUpdate & { machine_id: string }>(
+    `SELECT machine_id, finished_at, result_json FROM agent_commands
+     WHERE action = 'agent.update' AND status = 'done' AND machine_id IN (${ids.map(() => '?').join(',')})
+     ORDER BY finished_at ASC, rowid ASC`,
+    ...ids,
   );
+  for (const r of rows) map.set(r.machine_id, r); // spätester Eintrag gewinnt
+  return map;
+}
+
+/** Update lief „erfolgreich“, der Agent meldet aber noch eine ältere Version als die gebaute → Hinweis für die UI. */
+function updateWarning(last: LastUpdate | undefined, row: MachineRecord): string | null {
   if (!last?.finished_at || !last.result_json || !row.agent_version) return null;
   // Dem Agenten etwas Zeit für den Neustart lassen
   if (Date.now() - Date.parse(last.finished_at) < 3 * 60_000) return null;
@@ -41,7 +53,7 @@ function updateWarning(db: Database, row: MachineRecord): string | null {
   return null;
 }
 
-function toMachineDto(row: MachineRecord, db: Database): MachineDto {
+function toMachineDto(row: MachineRecord, updates: Map<string, LastUpdate>): MachineDto {
   return {
     id: row.id,
     owner_user_id: row.owner_user_id,
@@ -54,7 +66,7 @@ function toMachineDto(row: MachineRecord, db: Database): MachineDto {
     agent_commit: row.agent_commit ?? null,
     agent_node: row.agent_node ?? null,
     agent_entry: row.agent_entry ?? null,
-    update_warning: updateWarning(db, row),
+    update_warning: updateWarning(updates.get(row.id), row),
     agent_status: row.revoked_at ? 'revoked' : (row.agent_status as MachineDto['agent_status']),
     last_seen_at: row.last_seen_at,
     revoked_at: row.revoked_at,
@@ -165,7 +177,10 @@ export function machineRoutes(ctx: AppContext): Router {
            ORDER BY name`,
           projectId,
         );
-        res.json({ data: rows.map((r) => toMachineDto(r, db)) });
+        {
+          const updates = lastUpdates(db, rows.map((r) => r.id));
+          res.json({ data: rows.map((r) => toMachineDto(r, updates)) });
+        }
         return;
       }
       if (user.system_role !== 'admin') {
@@ -174,7 +189,10 @@ export function machineRoutes(ctx: AppContext): Router {
       const rows = db.all<MachineRecord>(
         `SELECT ${MACHINE_COLUMNS} FROM machines ORDER BY name`,
       );
-      res.json({ data: rows.map((r) => toMachineDto(r, db)) });
+      {
+        const updates = lastUpdates(db, rows.map((r) => r.id));
+        res.json({ data: rows.map((r) => toMachineDto(r, updates)) });
+      }
     }),
   );
 
@@ -309,7 +327,7 @@ export function machineRoutes(ctx: AppContext): Router {
         }
       };
       const detail: MachineDetailDto = {
-        ...toMachineDto(row, db),
+        ...toMachineDto(row, lastUpdates(db, [row.id])),
         inventory: parse<MachineInventory>(extra?.inventory_json),
         inventory_at: extra?.inventory_at ?? null,
         custom_fields: parse<MachineCustomField[]>(extra?.custom_fields_json) ?? [],
@@ -570,6 +588,7 @@ export function machineRoutes(ctx: AppContext): Router {
       const now = new Date().toISOString();
       db.transaction(() => {
         db.run('UPDATE machines SET revoked_at = ?, agent_status = ? WHERE id = ?', now, 'offline', id);
+        endRemoteSessionsForMachine(ctx, id, 'Maschine widerrufen'); // laufende Fernzugriffe sofort beenden
         db.run(
           `UPDATE agent_commands SET status = 'expired', finished_at = ?, error = 'machine revoked'
            WHERE machine_id = ? AND status IN ('queued', 'running')`,

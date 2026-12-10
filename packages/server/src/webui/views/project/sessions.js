@@ -4,6 +4,16 @@ import { roleAtLeast } from '../../lib/roles.js';
 import { state } from '../../lib/api.js';
 import { icon } from '../../lib/icons.js';
 
+/** Nur https://-Links als href zulassen (kein javascript:/data:/http:). */
+function safeHttpsUrl(value) {
+  try {
+    const u = new URL(String(value ?? ''));
+    return u.protocol === 'https:' ? u.href : null;
+  } catch {
+    return null;
+  }
+}
+
 function linesToArray(text) {
   return String(text ?? '')
     .split('\n')
@@ -31,7 +41,7 @@ export async function renderSessions(el, project) {
         <span class="muted text-sm">${esc(s.user_email || '')} ${s.agent_name ? `· ${esc(s.agent_name)}` : ''}
           ${s.git_branch ? `· <span class="mono">${esc(s.git_branch)}</span>` : ''}
           ${s.message_count ? `· ${esc(s.message_count)} Nachrichten` : ''}
-          ${s.pr_url ? `· <a href="${esc(s.pr_url)}" target="_blank" rel="noopener noreferrer">PR</a>` : ''}</span>
+          ${safeHttpsUrl(s.pr_url) ? `· <a href="${esc(safeHttpsUrl(s.pr_url))}" target="_blank" rel="noopener noreferrer">PR</a>` : ''}</span>
       </td>
       <td class="muted text-sm">${s.source === 'claude-code' ? 'Claude Code (automatisch)' : 'DevDeck'}</td>
       <td>${badge(s.status === 'open' ? 'läuft' : 'beendet', s.status === 'open' ? 'warn' : 'ok')}</td>

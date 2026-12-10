@@ -87,14 +87,49 @@ export function restoreSqlite(bundleFile: string, target: string, preDir: string
   fs.copyFileSync(bundleFile, target);
 }
 
+/**
+ * Prüft die Mitgliederliste eines tar-Archivs vor dem Entpacken: alle Einträge müssen `<base>` oder `<base>/…` sein;
+ * keine absoluten Pfade, keine `..`-Segmente, keine Symlinks/Hardlinks/Geräte. `types` enthält je Eintrag das
+ * erste Zeichen der ausführlichen Auflistung (`-`, `d`, `l`, `h`, …).
+ */
+export function validateTarMembers(names: string[], types: string[], base: string): void {
+  if (names.length !== types.length) throw new AppError('VALIDATION', 'Archiv-Auflistung ist nicht eindeutig lesbar – Restore abgelehnt');
+  if (names.length === 0) throw new AppError('VALIDATION', 'Archiv ist leer – Restore abgelehnt');
+  for (let i = 0; i < names.length; i++) {
+    const raw = names[i]!;
+    const name = raw.replace(/\\/g, '/');
+    if (name.startsWith('/') || /^[A-Za-z]:/.test(name) || raw.includes('\0')) {
+      throw new AppError('FORBIDDEN', `Archiv enthält absoluten Pfad: ${raw.slice(0, 120)}`);
+    }
+    const parts = name.replace(/^(\.\/)+/, '').split('/').filter((p) => p !== '' && p !== '.');
+    if (parts.includes('..')) throw new AppError('FORBIDDEN', `Archiv enthält „..“ im Pfad: ${raw.slice(0, 120)}`);
+    if (parts[0] !== base) throw new AppError('FORBIDDEN', `Archiv-Eintrag außerhalb von „${base}/“: ${raw.slice(0, 120)}`);
+    const t = types[i]!;
+    if (t !== '-' && t !== 'd') throw new AppError('FORBIDDEN', `Archiv enthält Link/Sonderdatei (Typ „${t}“): ${raw.slice(0, 120)}`);
+  }
+}
+
+async function listTarMembers(bundleFile: string): Promise<{ names: string[]; types: string[] }> {
+  const big = 512 * 1024 * 1024;
+  const names = (await run('tar', ['-tzf', bundleFile], { maxBuffer: big, timeoutMs: 600_000 })).stdout.split(/\r?\n/).filter((l) => l !== '');
+  const types = (await run('tar', ['-tvzf', bundleFile], { maxBuffer: big, timeoutMs: 600_000 })).stdout
+    .split(/\r?\n/)
+    .filter((l) => l !== '')
+    .map((l) => l[0]!);
+  return { names, types };
+}
+
 export async function restoreDirectory(bundleFile: string, target: string, preDir: string, id: string): Promise<void> {
   if (!fs.existsSync(bundleFile)) throw new AppError('NOT_FOUND', `Im Backup fehlt ${path.basename(bundleFile)}`);
+  // Archiv vor jedem Eingriff prüfen (Mitglieder nur unter `<basename>/`, keine Links)
+  const listing = await listTarMembers(bundleFile);
+  validateTarMembers(listing.names, listing.types, path.basename(target));
   const aside = path.join(preDir, id, path.basename(target));
   fs.mkdirSync(path.dirname(aside), { recursive: true });
   const hadTarget = fs.existsSync(target);
   if (hadTarget) fs.renameSync(target, aside);
   try {
-    await run('tar', ['-xzf', bundleFile, '-C', path.dirname(target)]);
+    await run('tar', ['-xzf', bundleFile, '--no-same-owner', '-C', path.dirname(target)]);
   } catch (err) {
     // Zustand vor dem Restore wiederherstellen
     fs.rmSync(target, { recursive: true, force: true });

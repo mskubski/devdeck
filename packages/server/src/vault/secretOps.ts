@@ -24,23 +24,43 @@ export function createSecretRow(
   return id;
 }
 
-/** Wert verschlüsselt im Vault ablegen und die Version erhöhen. */
+/**
+ * Wert verschlüsselt im Vault ablegen und die Version erhöhen.
+ * Jede Version erhält eine eigene Vault-Zeile (`<secretId>.v<version>`): Die alte Zeile bleibt bis zum Commit der DB
+ * unangetastet, ein Rollback der DB-Transaktion lässt also nie einen halben Stand zurück. Die abgelöste Zeile
+ * wird erst danach per `retireVaultReference` gelöscht (bei Aufruf in einer Transaktion: nach dem Commit).
+ */
 export function setSecretValue(
   ctx: AppContext,
   o: { projectId: string; secretId: string; value: string },
-): { version: number } {
+): { version: number; previousReference: string | null; reference: string } {
   if (!ctx.vault) throw new AppError('VAULT_ERROR', 'Vault ist auf diesem Server nicht initialisiert');
-  const secret = ctx.db.get<{ name: string; environment: string; version: number }>(
-    'SELECT name, environment, version FROM secrets WHERE id = ? AND project_id = ?',
+  const secret = ctx.db.get<{ name: string; environment: string; version: number; vault_reference: string }>(
+    'SELECT name, environment, version, vault_reference FROM secrets WHERE id = ? AND project_id = ?',
     o.secretId, o.projectId,
   );
   if (!secret) throw new AppError('NOT_FOUND', 'Secret nicht gefunden');
   const version = secret.version + 1;
-  const aad = VaultService.aad(o.projectId, secret.name, secret.environment, version);
-  const reference = ctx.vault.put(o.value, aad, o.secretId);
+  const aad = VaultService.aad(o.projectId, secret.name, secret.environment, version, o.secretId);
+  const reference = ctx.vault.put(o.value, aad, vaultRowId(o.secretId, version));
   ctx.db.run(
     'UPDATE secrets SET vault_reference = ?, version = ?, updated_at = ? WHERE id = ?',
     reference, version, new Date().toISOString(), o.secretId,
   );
-  return { version };
+  return { version, previousReference: secret.vault_reference, reference };
+}
+
+/** Vault-Zeilen-ID einer Secret-Version. */
+export function vaultRowId(secretId: string, version: number): string {
+  return `${secretId}.v${version}`;
+}
+
+/** Abgelöste Vault-Zeile nach erfolgreichem DB-Commit entfernen (best effort; Platzhalter/fehlende Zeilen sind ok). */
+export function retireVaultReference(ctx: AppContext, previous: string | null | undefined, current: string): void {
+  if (!ctx.vault || !previous || previous === current) return;
+  try {
+    ctx.vault.delete(previous);
+  } catch {
+    /* Platzhalter-Referenz oder Zeile schon weg */
+  }
 }

@@ -6,6 +6,7 @@ import { loadManifest } from '../manifest.js';
 import { fetchRemote, gitStatus, isGitRepo, git } from '../git.js';
 import { buildReadiness } from '../readiness.js';
 import { collectFacts } from '../facts.js';
+import { assertRealInside } from '../safeWrite.js';
 
 /** Resolve und sicherstellen, dass der Pfad im erlaubten Workspace-Root liegt. */
 export function resolveWorkspacePath(ctx: Pick<ActionContext, 'config'>, rawPath: unknown): string {
@@ -26,6 +27,8 @@ export function resolveWorkspacePath(ctx: Pick<ActionContext, 'config'>, rawPath
   if (!fs.existsSync(resolved)) {
     throw new AppError('NOT_FOUND', `Workspace-Verzeichnis existiert nicht: ${resolved}`);
   }
+  // Symlinks im Pfad dürfen nicht aus dem Workspace-Root hinausführen (lexikalische Prüfung allein reicht nicht)
+  assertRealInside(root, resolved);
   return resolved;
 }
 

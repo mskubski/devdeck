@@ -14,6 +14,7 @@ import { hashPassword } from './auth/passwords.js';
 import { audit } from './services/audit.js';
 import { runReplicaTick } from './services/backupReplicas.js';
 import { runMonitorTick } from './services/monitoring.js';
+import { runRetention } from './services/retention.js';
 import { requestWorkspaceStatus, sweepExpiredCommands, sweepOfflineAgents } from './services/provisioning.js';
 import type { UserRecord } from './auth/middleware.js';
 import { runAutoUpdateTick } from './services/autoUpdate.js';
@@ -145,6 +146,17 @@ export async function startServer(
     }
   };
   setTimeout(pruneLogs, 60_000).unref();
+  // Aufbewahrung für Befehle, Audit-Log und Git-Metadaten: kurz nach dem Start und danach täglich
+  const retention = (): void => {
+    try {
+      runRetention(ctx.db);
+    } catch (err) {
+      console.error('[DevDeck] Aufbewahrung (Retention) fehlgeschlagen:', err);
+    }
+  };
+  setTimeout(retention, 120_000).unref();
+  const retentionTimer = setInterval(retention, 24 * 3_600_000);
+  retentionTimer.unref();
   const logTimer = setInterval(pruneLogs, 6 * 3_600_000);
   logTimer.unref();
   // Workspace-Status regelmäßig erneuern (alle 5 Minuten für Maschinen, die online sind und deren letzte Prüfung älter als 10 Minuten ist):
@@ -165,7 +177,7 @@ export async function startServer(
   }, 5 * 60_000);
   statusTimer.unref();
   // Monitoring: fällige Prüfungen alle 20 Sekunden
-  const monitorTimer = setInterval(() => void runMonitorTick(ctx).catch(() => undefined), 20_000);
+  const monitorTimer = setInterval(() => void runMonitorTick(ctx).catch((err) => console.error('[DevDeck] Monitoring-Lauf fehlgeschlagen:', err)), 20_000);
   monitorTimer.unref();
   // Replikation von Backups auf zweite Maschinen: alle 20 Sekunden jeden aktiven Abgleich einen Schritt weiterbringen
   const replicaTimer = setInterval(() => {

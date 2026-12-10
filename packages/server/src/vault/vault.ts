@@ -90,9 +90,36 @@ export class VaultService {
     `);
   }
 
-  static aad(projectId: string, name: string, environment: string, version: number): string {
-    return `project:${projectId}:name:${name}:env:${environment}:v${version}`;
+  static aad(projectId: string, name: string, environment: string, version: number, rowId?: string): string {
+    const base = `project:${projectId}:name:${name}:env:${environment}:v${version}`;
+    // Neue Einträge binden zusätzlich die ID der secrets-Zeile (Zeilentausch in vault.db wird erkannt)
+    return rowId ? `${base}:row:${rowId}` : base;
   }
+
+  /**
+   * Bindet den Vault an die Haupt-DB: Beim Entschlüsseln wird die AAD aus der `secrets`-Zeile (bzw. Maschine)
+   * neu berechnet und mit der gespeicherten verglichen – ein in vault.db vertauschter oder manipulierter Eintrag
+   * wird abgelehnt. Alte Einträge (AAD ohne Row-ID) bleiben lesbar; sie werden beim nächsten Schreiben neu verpackt.
+   */
+  bindToDatabase(db: Database): void {
+    this.#expectedAad = (reference: string) => {
+      const sec = db.get<{ id: string; project_id: string; name: string; environment: string; version: number }>(
+        'SELECT id, project_id, name, environment, version FROM secrets WHERE vault_reference = ?',
+        reference,
+      );
+      if (sec) {
+        return [
+          VaultService.aad(sec.project_id, sec.name, sec.environment, sec.version, sec.id),
+          VaultService.aad(sec.project_id, sec.name, sec.environment, sec.version), // Altbestand
+        ];
+      }
+      const machine = db.get<{ id: string }>('SELECT id FROM machines WHERE remote_secret_ref = ?', reference);
+      if (machine) return [VaultService.aad(`machine:${machine.id}`, 'remote', 'vnc', 1)];
+      return null; // von keiner DB-Zeile referenziert: nichts zu vergleichen
+    };
+  }
+
+  #expectedAad: ((reference: string) => string[] | null) | null = null;
 
   /** Wert verschlüsselt speichern; liefert vault_reference `v1:<keyId>:<rowId>`. */
   put(
@@ -132,6 +159,10 @@ export class VaultService {
         'VAULT_ERROR',
         'Vault-Key stimmt nicht mit dem Key des Eintrags überein (Key-Wechsel/Verlust?)',
       );
+    }
+    const expected = this.#expectedAad?.(reference);
+    if (expected && !expected.includes(row.aad)) {
+      throw new AppError('VAULT_ERROR', 'Vault-Eintrag gehört nicht zu dieser Datenbankzeile (AAD-Abweichung)');
     }
     try {
       const decipher = createDecipheriv('aes-256-gcm', this.#key, Buffer.from(row.iv));

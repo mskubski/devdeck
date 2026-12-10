@@ -214,7 +214,9 @@ async function doSync(ctx: AppContext, connectorId: string): Promise<IssueSyncRe
       `UPDATE project_connectors SET sync_last_at = ?, sync_last_ok = ?, sync_last_message = ?, sync_since = COALESCE(?, sync_since) WHERE id = ?`,
       new Date().toISOString(), r.ok ? 1 : 0, r.message.slice(0, 500), since ?? null, connectorId,
     );
-    audit(db, {
+    // Nur Änderungen und Fehler protokollieren: ein ergebnisloser Lauf alle 5 Minuten füllte sonst das Audit-Log
+    const changed = r.created_local + r.updated_local + r.created_remote + r.updated_remote + r.conflicts > 0;
+    if (changed || !r.ok || r.errors.length > 0) audit(db, {
       actor_type: 'system', actor_label: 'issue-sync', action: 'issue.sync', project_id: row.project_id, target_type: 'connector', target_id: connectorId,
       result: r.ok ? 'success' : 'failure', detail: { ...r, errors: r.errors.slice(0, 3) },
     });

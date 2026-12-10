@@ -4,6 +4,7 @@ import { AppError } from '@devdeck/shared';
 import { registerAction } from './index.js';
 import { resolveWorkspacePath } from './workspaceStatus.js';
 import { loadManifest } from '../manifest.js';
+import { writeFileSafe } from '../safeWrite.js';
 
 /**
  * env.refresh – `.env` und Secret Files aus dem Vault projizieren.
@@ -29,23 +30,16 @@ registerAction('env.refresh', async (ctx) => {
   }
 
   const envTarget = path.basename(manifest?.environment?.target ?? '.env');
-  const envPath = path.join(workspacePath, envTarget);
   let envWritten = false;
   if (res.data.env && Object.keys(res.data.env).length > 0) {
     const lines = Object.entries(res.data.env).map(([k, v]) => `${k}=${v}`);
-    fs.writeFileSync(envPath, `${lines.join('\n')}\n`, { mode: 0o600 });
-    fs.chmodSync(envPath, 0o600);
+    writeFileSafe(workspacePath, envTarget, `${lines.join('\n')}\n`, { mode: 0o600 });
     envWritten = true;
   }
 
   const filesWritten: string[] = [];
   for (const file of res.data.files ?? []) {
-    const target = path.resolve(workspacePath, path.basename(file.target_path));
-    if (!target.startsWith(path.resolve(workspacePath) + path.sep)) {
-      throw new AppError('FORBIDDEN', 'Secret-Datei-Zielpfad außerhalb des Workspaces');
-    }
-    fs.writeFileSync(target, Buffer.from(file.content_base64, 'base64'), { mode: 0o600 });
-    fs.chmodSync(target, 0o600);
+    writeFileSafe(workspacePath, path.basename(file.target_path), Buffer.from(file.content_base64, 'base64'), { mode: 0o600 });
     filesWritten.push(path.basename(file.target_path));
   }
 

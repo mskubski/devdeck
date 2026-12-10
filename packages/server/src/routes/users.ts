@@ -12,6 +12,7 @@ import { hashPassword } from '../auth/passwords.js';
 import { revokeAllUserSessions } from '../auth/sessions.js';
 import { requireSystemRole, type UserRecord } from '../auth/middleware.js';
 import { audit } from '../services/audit.js';
+import { endRemoteSessionsForUser } from '../services/remoteRelay.js';
 import { toUserDto } from './auth.js';
 
 /** Benuterverwaltung – ausschließlich Systemrolle admin. */
@@ -134,6 +135,8 @@ export function userRoutes(ctx: AppContext): Router {
 
       if (disabled === true || password) {
         revokeAllUserSessions(db, target.id);
+        // laufende Fernzugriff-Tunnel überleben weder Sperre noch Passwortwechsel
+        endRemoteSessionsForUser(ctx, target.id, disabled === true ? 'user-disabled' : 'password-changed');
       }
 
       audit(db, {
