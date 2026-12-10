@@ -40,8 +40,21 @@ interface Actor {
   type: 'user' | 'system';
 }
 
+/** Prüfsumme in 1-MiB-Blöcken: Der Speicher wächst nicht mit der Dateigröße (DB + Vault können groß werden). */
 function sha256File(file: string): string {
-  return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+  const hash = createHash('sha256');
+  const fd = fs.openSync(file, 'r');
+  try {
+    const buf = Buffer.allocUnsafe(1 << 20);
+    for (;;) {
+      const n = fs.readSync(fd, buf, 0, buf.length, null);
+      if (n <= 0) break;
+      hash.update(buf.subarray(0, n));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest('hex');
 }
 
 function bundleName(createdAt: string): string {

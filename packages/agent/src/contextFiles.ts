@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { assertRealInside, writeFileSafe } from './safeWrite.js';
 
 /** Nur generierte Dateien ausschließen; `.devdeck/workspace.yaml` und `.devdeck/architecture.yaml` gehören ins Repo. */
 export const GENERATED_PATTERNS = [
@@ -63,8 +64,7 @@ export function installClaudeRules(workspacePath: string, rules: string | undefi
   } catch {
     /* noch nicht vorhanden */
   }
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, rules, 'utf8');
+  writeFileSafe(workspacePath, path.join('.claude', 'rules', 'devdeck.md'), rules);
   ensureGitExclude(workspacePath, ['.claude/rules/devdeck.md']);
   return true;
 }
@@ -73,10 +73,11 @@ export function installClaudeRules(workspacePath: string, rules: string | undefi
 export function writeContextFiles(workspacePath: string, files: Record<string, string>): string[] {
   const target = path.join(workspacePath, '.devdeck');
   fs.mkdirSync(target, { recursive: true });
+  assertRealInside(workspacePath, target);
   const written: string[] = [];
   for (const [name, content] of Object.entries(files)) {
     if (!/^[A-Z_]+\.md$/.test(name) || typeof content !== 'string') continue; // nur erwartete Kontextdateien
-    fs.writeFileSync(path.join(target, name), content, 'utf8');
+    writeFileSafe(workspacePath, path.join('.devdeck', name), content);
     written.push(name);
   }
   fs.mkdirSync(path.join(target, 'handover'), { recursive: true });

@@ -33,8 +33,8 @@ export function enqueueCommand(db: Database, opts: EnqueueCommandOptions): strin
   const ttl = opts.ttlSeconds ?? DEFAULT_TTL_SECONDS;
   db.run(
     `INSERT INTO agent_commands
-       (id, machine_id, action, payload_json, status, created_at, expires_at, requested_by)
-     VALUES (?, ?, ?, ?, 'queued', ?, ?, ?)`,
+       (id, machine_id, action, payload_json, status, created_at, expires_at, requested_by, workspace_id)
+     VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?)`,
     id,
     opts.machineId,
     opts.action,
@@ -42,6 +42,7 @@ export function enqueueCommand(db: Database, opts: EnqueueCommandOptions): strin
     now.toISOString(),
     new Date(now.getTime() + ttl * 1000).toISOString(),
     opts.requestedBy ?? null,
+    typeof opts.payload?.workspace_id === 'string' ? opts.payload.workspace_id : null,
   );
   return id;
 }
@@ -65,7 +66,7 @@ export function requestWorkspaceStatus(
   const since = new Date(Date.now() - 10 * 60_000).toISOString();
   const pending = db.get(
     `SELECT 1 FROM agent_commands
-     WHERE machine_id = ? AND action = 'workspace.status' AND json_extract(payload_json, '$.workspace_id') = ?
+     WHERE machine_id = ? AND action = 'workspace.status' AND workspace_id = ?
        AND (status IN ('queued','running') OR (? = 0 AND created_at > ?))`,
     ws.machine_id,
     ws.id,
@@ -84,17 +85,34 @@ export function requestWorkspaceStatus(
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** Ablaufende Commands markieren. */
+/** Fehlertext für als hängend abgeschlossene Aufträge; daran erkennt completeCommand eine verspätete Erfolgsmeldung. */
+export const SWEPT_COMMAND_ERROR = 'Kein Ergebnis vom Agenten (Prozess vermutlich beendet oder neu gestartet)';
+const RUNNING_STALE_MS = 30 * 60_000;
+const RUNNING_HARD_CAP_MS = 2 * 3_600_000;
+const HEARTBEAT_GRACE_MS = 5 * 60_000;
+
+/**
+ * Ablaufende Commands markieren. „running“ gilt erst als hängend, wenn der Agent der Maschine nicht mehr antwortet
+ * (letzter Heartbeat > 5 Minuten alt) und der Start > 30 Minuten her ist – ein lang laufender Auftrag bei lebendem Agenten
+ * wird nicht abgebrochen. Absolute Obergrenze: 2 Stunden (Agent mit Neustart zwischen den Heartbeats).
+ */
 export function sweepExpiredCommands(db: Database): number {
-  const now = new Date().toISOString();
-  // Hängende „running“-Aufträge (Agent beendet/neu gestartet, bevor er ein Ergebnis melden konnte) nach 30 Minuten abschließen
-  const stale = new Date(Date.now() - 30 * 60_000).toISOString();
+  const nowMs = Date.now();
+  const now = new Date(nowMs).toISOString();
+  const stale = new Date(nowMs - RUNNING_STALE_MS).toISOString();
+  const hardCap = new Date(nowMs - RUNNING_HARD_CAP_MS).toISOString();
+  const silent = new Date(nowMs - HEARTBEAT_GRACE_MS).toISOString();
   db.run(
-    `UPDATE agent_commands SET status = 'failed', finished_at = ?,
-       error = 'Kein Ergebnis vom Agenten (Prozess vermutlich beendet oder neu gestartet)'
-     WHERE status = 'running' AND started_at IS NOT NULL AND started_at < ?`,
+    `UPDATE agent_commands SET status = 'failed', finished_at = ?, error = ?
+     WHERE status = 'running' AND started_at IS NOT NULL
+       AND (started_at < ?
+            OR (started_at < ? AND NOT EXISTS (
+                  SELECT 1 FROM machines m WHERE m.id = agent_commands.machine_id AND m.last_seen_at IS NOT NULL AND m.last_seen_at >= ?)))`,
     now,
+    SWEPT_COMMAND_ERROR,
+    hardCap,
     stale,
+    silent,
   );
   const res = db.run(
     `UPDATE agent_commands SET status = 'expired', finished_at = ?, error = 'expired'
@@ -193,16 +211,19 @@ export function completeCommand(
     throw new AppError('NOT_FOUND', 'Command nicht gefunden');
   }
   if (row.status === 'done' || row.status === 'failed') {
-    return { first: false }; // idempotent erneut gemeldet
+    // Als hängend abgeschlossen, aber der Agent meldet doch noch Erfolg: Ergebnis übernehmen statt verwerfen
+    if (!(row.status === 'failed' && result.status === 'done')) return { first: false }; // idempotent erneut gemeldet
   }
   const res = db.run(
     `UPDATE agent_commands SET status = ?, finished_at = ?, result_json = ?, error = ?
-     WHERE id = ? AND status IN ('running', 'queued')`,
+     WHERE id = ? AND (status IN ('running', 'queued') OR (status = 'failed' AND ? = 'done' AND error = ?))`,
     result.status,
     new Date().toISOString(),
     result.data ? JSON.stringify(result.data) : null,
     result.error ? `${result.error.code}: ${result.error.message}` : null,
     commandId,
+    result.status,
+    SWEPT_COMMAND_ERROR,
   );
   const first = res.changes === 1;
   if (first && result.status === 'done' && /^workspace\.(sync|provision)$/.test(row.action)) {
@@ -243,13 +264,13 @@ export function syncLogForProject(db: Database, projectId: string, limit = 100):
     `SELECT c.id, c.action, c.status, c.created_at, c.started_at, c.finished_at, c.error,
             c.result_json, c.machine_id, m.name AS machine_name,
             u.email AS requested_by,
-            json_extract(c.payload_json, '$.workspace_id') AS workspace_id,
+            c.workspace_id AS workspace_id,
             json_extract(c.payload_json, '$.local_path') AS local_path
      FROM agent_commands c
      LEFT JOIN machines m ON m.id = c.machine_id
      LEFT JOIN users u ON u.id = c.requested_by
      WHERE c.action IN ('workspace.sync', 'workspace.push', 'workspace.provision', 'workspace.deploy')
-       AND json_extract(c.payload_json, '$.workspace_id') IN
+       AND c.workspace_id IN
            (SELECT id FROM workspaces WHERE project_id = ?)
      ORDER BY c.created_at DESC, c.rowid DESC
      LIMIT ?`,

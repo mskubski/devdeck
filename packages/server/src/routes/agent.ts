@@ -28,8 +28,28 @@ import { ingestProbeResults, probesFor } from '../services/monitoring.js';
 
 /** Agent-Protokoll (pollbasiert, PLAN §11). */
 const GIT_TEXT_MAX = 300;
+/** Unveränderte Inventar-JSONs höchstens so lange überspringen, bis der „erhoben am“-Zeitstempel aufgefrischt wird. */
+const INVENTORY_REFRESH_MS = 30 * 60_000;
 
 function gitText(value: unknown, max = GIT_TEXT_MAX): string | null {
+  return typeof value === 'string' ? value.slice(0, max) : null;
+}
+
+/** Nur https://-Links (kein javascript:/data:/http:) speichern; sonst null. */
+export function httpsUrl(value: unknown, max = 500): string | null {
+  if (typeof value !== 'string') return null;
+  const v = value.trim();
+  if (!v || v.length > max || /[\s<>"'`\\]/.test(v)) return null;
+  try {
+    const u = new URL(v);
+    return u.protocol === 'https:' && u.hostname ? v : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Heartbeat-Textfeld: nur String, begrenzt (sonst null → COALESCE behält den alten Wert). */
+export function hbText(value: unknown, max: number): string | null {
   return typeof value === 'string' ? value.slice(0, max) : null;
 }
 
@@ -185,101 +205,135 @@ export function agentRoutes(ctx: AppContext): Router {
       const agentVersion = optionalString(body, 'agent_version', 40);
 
       const previousVersion = machine.agent_version;
-      db.run(
-        `UPDATE machines SET last_seen_at = ?, agent_status = 'online',
-                             agent_version = COALESCE(?, agent_version),
-                             workspace_root = COALESCE(?, workspace_root),
-                             agent_commit = COALESCE(?, agent_commit),
-                             agent_node = COALESCE(?, agent_node),
-                             agent_entry = COALESCE(?, agent_entry)
-         WHERE id = ?`,
-        now,
-        agentVersion ?? null,
-        optionalString(body, 'workspace_root', 1000) ?? null,
-        optionalString(body, 'agent_commit', 60),
-        optionalString(body, 'agent_node', 40),
-        optionalString(body, 'agent_entry', 500),
-        machine.id,
-      );
-
-      const inventory = sanitizeInventory(body.inventory);
-      if (inventory) {
-        db.run('UPDATE machines SET inventory_json = ?, inventory_at = ? WHERE id = ?', JSON.stringify(inventory), now, machine.id);
-      }
-
-      const applications = sanitizeApplications(body.applications);
-      if (applications) {
-        const collectedAt = typeof body.applications?.collected_at === 'string' ? body.applications.collected_at.slice(0, 40) : now;
-        db.run('UPDATE machines SET applications_json = ?, applications_at = ? WHERE id = ?', JSON.stringify(applications), collectedAt, machine.id);
-      }
-
-      const patches = sanitizePatches(body.patches);
-      if (patches) {
-        db.run('UPDATE machines SET patches_json = ?, patches_at = ? WHERE id = ?', JSON.stringify(patches), patches.collected_at, machine.id);
-      }
-
-      const autostart = sanitizeAutostart(body.autostart);
-      if (autostart) db.run('UPDATE machines SET autostart_json = ? WHERE id = ?', JSON.stringify(autostart), machine.id);
-
-      const remote = sanitizeRemote(body.remote);
-      if (remote) db.run('UPDATE machines SET remote_json = ? WHERE id = ?', JSON.stringify(remote), machine.id);
-
-      const logReport = sanitizeLogReport(body.logs);
-      if (logReport) {
-        storeMachineLogs(db, machine.id, logReport.entries);
-        pruneMachineLogs(db, { machineId: machine.id });
-        db.run('UPDATE machines SET logs_at = ?, logs_notes_json = ? WHERE id = ?', logReport.collected_at, JSON.stringify(logReport.notes), machine.id);
-      }
-
+      // Alles in einer Transaktion: bei einem Fehler bleibt kein halber Stand zurück
       let registered = 0;
-      const summaries = Array.isArray(body.workspaces) ? body.workspaces : [];
-      for (const ws of summaries.slice(0, 50)) {
-        if (!ws || typeof ws.local_path !== 'string') continue;
-        let projectId: string | null = null;
-        if (ws.project) {
-          const project = db.get<{ id: string }>(
-            'SELECT id FROM projects WHERE deleted_at IS NULL AND (slug = ? OR lower(name) = lower(?))',
-            ws.project,
-            ws.project,
-          );
-          projectId = project?.id ?? null;
-        }
-        if (!projectId) continue;
-        // Nur Projekte, in denen der Maschinenbesitzer Mitglied (oder Admin) ist – kein Anhängen an fremde Projekte
-        if (!ownerMayAccessProject(machine.owner_user_id, projectId)) continue;
-        const existing = db.get<{ id: string }>(
-          `SELECT id FROM workspaces WHERE project_id = ? AND machine_id = ? AND local_path = ?`,
-          projectId,
+      db.transaction(() => {
+        db.run(
+          `UPDATE machines SET last_seen_at = ?, agent_status = 'online',
+                               agent_version = COALESCE(?, agent_version),
+                               workspace_root = COALESCE(?, workspace_root),
+                               agent_commit = COALESCE(?, agent_commit),
+                               agent_node = COALESCE(?, agent_node),
+                               agent_entry = COALESCE(?, agent_entry)
+           WHERE id = ?`,
+          now,
+          agentVersion ?? null,
+          optionalString(body, 'workspace_root', 1000) ?? null,
+          optionalString(body, 'agent_commit', 60),
+          optionalString(body, 'agent_node', 40),
+          optionalString(body, 'agent_entry', 500),
           machine.id,
-          ws.local_path,
         );
-        if (existing) {
-          db.run(
-            `UPDATE workspaces SET branch = COALESCE(?, branch), status = COALESCE(?, status),
-                                   updated_at = ? WHERE id = ?`,
-            ws.branch ?? null,
-            ws.status ?? null,
-            now,
-            existing.id,
-          );
-        } else {
-          db.run(
-            `INSERT INTO workspaces (id, project_id, machine_id, owner_user_id, local_path,
-                                     repo_remote, branch, status, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
-            randomUUID(),
+
+        // Große Inventar-JSONs nur schreiben, wenn sie sich geändert haben (oder der Zeitstempel veraltet ist)
+        const stored = db.get<Record<string, string | null>>(
+          `SELECT inventory_json, inventory_at, applications_json, applications_at, patches_json, patches_at,
+                  autostart_json, remote_json FROM machines WHERE id = ?`,
+          machine.id,
+        );
+        const unchanged = (json: string, column: string, atColumn?: string): boolean => {
+          if (!stored || stored[column] !== json) return false;
+          if (!atColumn) return true;
+          const at = Date.parse(stored[atColumn] ?? '');
+          return Number.isFinite(at) && Date.now() - at < INVENTORY_REFRESH_MS;
+        };
+
+        const inventory = sanitizeInventory(body.inventory);
+        if (inventory) {
+          const json = JSON.stringify(inventory);
+          if (!unchanged(json, 'inventory_json', 'inventory_at')) {
+            db.run('UPDATE machines SET inventory_json = ?, inventory_at = ? WHERE id = ?', json, now, machine.id);
+          }
+        }
+
+        const applications = sanitizeApplications(body.applications);
+        if (applications) {
+          const collectedAt = typeof body.applications?.collected_at === 'string' ? body.applications.collected_at.slice(0, 40) : now;
+          const json = JSON.stringify(applications);
+          if (!unchanged(json, 'applications_json', 'applications_at')) {
+            db.run('UPDATE machines SET applications_json = ?, applications_at = ? WHERE id = ?', json, collectedAt, machine.id);
+          }
+        }
+
+        const patches = sanitizePatches(body.patches);
+        if (patches) {
+          const json = JSON.stringify(patches);
+          if (!unchanged(json, 'patches_json', 'patches_at')) {
+            db.run('UPDATE machines SET patches_json = ?, patches_at = ? WHERE id = ?', json, patches.collected_at, machine.id);
+          }
+        }
+
+        const autostart = sanitizeAutostart(body.autostart);
+        if (autostart) {
+          const json = JSON.stringify(autostart);
+          if (!unchanged(json, 'autostart_json')) db.run('UPDATE machines SET autostart_json = ? WHERE id = ?', json, machine.id);
+        }
+
+        const remote = sanitizeRemote(body.remote);
+        if (remote) {
+          const json = JSON.stringify(remote);
+          if (!unchanged(json, 'remote_json')) db.run('UPDATE machines SET remote_json = ? WHERE id = ?', json, machine.id);
+        }
+
+        const logReport = sanitizeLogReport(body.logs);
+        if (logReport) {
+          storeMachineLogs(db, machine.id, logReport.entries);
+          pruneMachineLogs(db, { machineId: machine.id });
+          db.run('UPDATE machines SET logs_at = ?, logs_notes_json = ? WHERE id = ?', logReport.collected_at, JSON.stringify(logReport.notes), machine.id);
+        }
+
+        const summaries = Array.isArray(body.workspaces) ? body.workspaces : [];
+        for (const ws of summaries.slice(0, 50)) {
+          if (!ws || typeof ws.local_path !== 'string' || !ws.local_path || ws.local_path.length > 1000) continue;
+          const wsProject = hbText(ws.project, 200);
+          const wsBranch = hbText(ws.branch, 200);
+          const wsStatus = hbText(ws.status, 40);
+          let projectId: string | null = null;
+          if (wsProject) {
+            const project = db.get<{ id: string }>(
+              'SELECT id FROM projects WHERE deleted_at IS NULL AND (slug = ? OR lower(name) = lower(?))',
+              wsProject,
+              wsProject,
+            );
+            projectId = project?.id ?? null;
+          }
+          if (!projectId) continue;
+          // Nur Projekte, in denen der Maschinenbesitzer Mitglied (oder Admin) ist – kein Anhängen an fremde Projekte
+          if (!ownerMayAccessProject(machine.owner_user_id, projectId)) continue;
+          const existing = db.get<{ id: string }>(
+            `SELECT id FROM workspaces WHERE project_id = ? AND machine_id = ? AND local_path = ?`,
             projectId,
             machine.id,
-            machine.owner_user_id,
             ws.local_path,
-            ws.branch ?? null,
-            ws.status ?? 'unknown',
-            now,
-            now,
           );
+          if (existing) {
+            db.run(
+              `UPDATE workspaces SET branch = COALESCE(?, branch), status = COALESCE(?, status),
+                                     updated_at = ? WHERE id = ?`,
+              wsBranch,
+              wsStatus,
+              now,
+              existing.id,
+            );
+          } else {
+            db.run(
+              `INSERT INTO workspaces (id, project_id, machine_id, owner_user_id, local_path,
+                                       repo_remote, branch, status, created_at, updated_at)
+               VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`,
+              randomUUID(),
+              projectId,
+              machine.id,
+              machine.owner_user_id,
+              ws.local_path,
+              wsBranch,
+              wsStatus ?? 'unknown',
+              now,
+              now,
+            );
+          }
+          registered += 1;
         }
-        registered += 1;
-      }
+      });
 
       // Nie geprüfte Workspaces dieser Maschine jetzt prüfen lassen (Status „unknown“ vermeiden)
       const unchecked = db.all<{ id: string; machine_id: string | null; local_path: string }>(
@@ -567,7 +621,7 @@ export function agentRoutes(ctx: AppContext): Router {
              WHERE id = ?`,
             str(item.title, 300),
             str(item.git_branch, 200),
-            str(item.pr_url, 500),
+            httpsUrl(item.pr_url),
             count,
             lastActivity,
             status,
@@ -592,7 +646,7 @@ export function agentRoutes(ctx: AppContext): Router {
             str(item.title, 300),
             externalId,
             str(item.git_branch, 200),
-            str(item.pr_url, 500),
+            httpsUrl(item.pr_url),
             count,
             lastActivity,
           );

@@ -9,6 +9,7 @@ import { buildReadiness } from '../readiness.js';
 import { installDependencies, lockfileHash } from '../dependencies.js';
 import { checkTool, requiredTools } from '../tools.js';
 import { writeContextFiles } from '../contextFiles.js';
+import { assertRealInside, writeFileSafe } from '../safeWrite.js';
 import { collectFacts } from '../facts.js';
 
 const step = (name: string, detail?: string): Record<string, unknown> =>
@@ -59,6 +60,9 @@ registerAction('workspace.provision', async (ctx) => {
   } else {
     steps.push(step('clone', 'bestehend – übersprungen'));
   }
+
+  // Ab hier existiert der Ordner: Symlinks dürfen nicht aus dem Workspace-Root hinausführen
+  assertRealInside(root, workspacePath);
 
   const isRepo = await isGitRepo(workspacePath);
   if (!isRepo) {
@@ -126,8 +130,7 @@ registerAction('workspace.provision', async (ctx) => {
       } else {
         depResult = 'installed';
         steps.push({ step: 'dependencies', status: 'ok', command: result.command });
-        fs.mkdirSync(path.dirname(statePath), { recursive: true });
-        fs.writeFileSync(statePath, JSON.stringify({ lockfile_hash: hash }), 'utf8');
+        writeFileSafe(workspacePath, path.join('.devdeck', 'state.json'), JSON.stringify({ lockfile_hash: hash }));
       }
     } else {
       depResult = 'up-to-date';
@@ -147,20 +150,13 @@ registerAction('workspace.provision', async (ctx) => {
     };
     const envTarget = path.basename(manifest?.environment?.target ?? '.env');
     if (data.env && Object.keys(data.env).length > 0) {
-      const envPath = path.join(workspacePath, envTarget);
       const lines = Object.entries(data.env).map(([k, v]) => `${k}=${v}`);
-      fs.writeFileSync(envPath, `${lines.join('\n')}\n`, { mode: 0o600 });
-      fs.chmodSync(envPath, 0o600);
+      writeFileSafe(workspacePath, envTarget, `${lines.join('\n')}\n`, { mode: 0o600 });
       steps.push(step('env', envTarget));
       secretsStep = 'env-written';
     }
     for (const file of data.files ?? []) {
-      const target = path.resolve(workspacePath, path.basename(file.target_path));
-      if (!target.startsWith(path.resolve(workspacePath) + path.sep)) {
-        throw new AppError('FORBIDDEN', 'Secret-Datei-Zielpfad außerhalb des Workspaces');
-      }
-      fs.writeFileSync(target, Buffer.from(file.content_base64, 'base64'), { mode: 0o600 });
-      fs.chmodSync(target, 0o600);
+      writeFileSafe(workspacePath, path.basename(file.target_path), Buffer.from(file.content_base64, 'base64'), { mode: 0o600 });
       steps.push(step('secret_file', path.basename(file.target_path)));
       secretsStep = 'files-written';
     }

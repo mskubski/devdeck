@@ -54,7 +54,7 @@ export function dirBytes(dir: string): number {
 export function run(
   command: string,
   args: string[],
-  options: { env?: Record<string, string>; timeoutMs?: number; cwd?: string } = {},
+  options: { env?: Record<string, string>; timeoutMs?: number; cwd?: string; maxBuffer?: number } = {},
 ): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     execFile(
@@ -65,7 +65,7 @@ export function run(
         cwd: options.cwd,
         timeout: options.timeoutMs ?? 6 * 3_600_000,
         windowsHide: true,
-        maxBuffer: 16 * 1024 * 1024,
+        maxBuffer: options.maxBuffer ?? 16 * 1024 * 1024,
       },
       (err, stdout, stderr) => {
         if (!err) {

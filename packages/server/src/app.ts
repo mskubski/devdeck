@@ -6,10 +6,25 @@ import type { AppContext } from './context.js';
 import { handleError, sendError } from './http.js';
 import { apiRoutes } from './routes/index.js';
 
+export const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "connect-src 'self' ws: wss:",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "object-src 'none'",
+  "frame-ancestors 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+].join('; ');
+
 /** Komponiert die komplette DevDeck-Server-App (testbar ohne listen()). */
 export function createApp(ctx: AppContext): Express {
   const { config } = ctx;
   const app = express();
+  // AAD der Vault-Einträge beim Entschlüsseln gegen die DB-Zeile prüfen (Zeilentausch in vault.db erkennen)
+  ctx.vault?.bindToDatabase(ctx.db);
 
   app.set('trust proxy', config.trustProxy);
   app.disable('x-powered-by');
@@ -17,10 +32,14 @@ export function createApp(ctx: AppContext): Express {
   app.use(express.json({ limit: '2mb' }));
 
   // Einfache Security-Header (ohne externe Dependency)
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
+    // Web UI: nur eigene Skripte (kein Inline-Script); Inline-Styles werden von der UI genutzt; ws/wss für noVNC-Relay
+    res.setHeader('Content-Security-Policy', CONTENT_SECURITY_POLICY);
+    // API-Antworten (Tokens, Secrets-Metadaten, Inventar) nie zwischenspeichern
+    if (req.path === '/api' || req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
     next();
   });
 

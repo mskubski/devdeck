@@ -635,6 +635,19 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE project_apps ADD COLUMN store_auto_sync INTEGER NOT NULL DEFAULT 1;
   `,
+  // v26: Performance/Retention (Audit P2): workspace_id als indizierte Spalte statt json_extract-Scans, fehlende Indizes
+  `
+  ALTER TABLE agent_commands ADD COLUMN workspace_id TEXT;
+  UPDATE agent_commands SET workspace_id = json_extract(payload_json, '$.workspace_id')
+    WHERE json_valid(payload_json) AND json_type(payload_json, '$.workspace_id') = 'text';
+  CREATE INDEX idx_commands_workspace ON agent_commands(workspace_id, action, created_at);
+  CREATE INDEX idx_commands_machine_action ON agent_commands(machine_id, action, status, finished_at);
+  CREATE INDEX idx_commands_status_finished ON agent_commands(status, finished_at);
+  CREATE INDEX idx_workspaces_machine ON workspaces(machine_id);
+  CREATE INDEX idx_handovers_project ON handovers(project_id, created_at);
+  CREATE INDEX idx_known_issues_project ON known_issues(project_id, status);
+  CREATE INDEX idx_git_metadata_commit ON git_metadata(workspace_id, commit_sha);
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

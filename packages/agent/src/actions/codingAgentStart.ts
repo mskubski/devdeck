@@ -4,27 +4,13 @@ import path from 'node:path';
 import { AppError } from '@devdeck/shared';
 import { registerAction } from './index.js';
 import { resolveWorkspacePath } from './workspaceStatus.js';
+import { prepareCommand, resolveExecutable, spawnEnv } from '../executables.js';
 
 /** Erlaubte Coding Agents (Spezifikation §18) – starten IM lokalen Workspace. */
 const CODING_AGENTS: Record<string, string> = {
   claude: 'claude',
   codex: 'codex',
 };
-
-function whichSync(bin: string): boolean {
-  const pathEnv = process.env.PATH ?? '';
-  const exts = process.platform === 'win32' ? ['.exe', '.cmd', ''] : [''];
-  for (const dir of pathEnv.split(path.delimiter)) {
-    for (const ext of exts) {
-      try {
-        if (fs.existsSync(path.join(dir, `${bin}${ext}`))) return true;
-      } catch {
-        /* ungültiger PATH-Eintrag */
-      }
-    }
-  }
-  return false;
-}
 
 /**
  * coding_agent.start – startet Claude Code / Codex DIREKT im lokalen
@@ -41,15 +27,19 @@ registerAction('coding_agent.start', async (ctx) => {
   if (!fs.existsSync(path.join(workspacePath, '.devdeck'))) {
     throw new AppError('NOT_FOUND', 'Workspace hat kein .devdeck/ – zuerst context.refresh ausführen');
   }
-  if (!whichSync(binary)) {
+  // Absoluter Pfad aus PATH (nie aus dem Workspace-Ordner); Shell nur für .cmd/.bat unter Windows
+  if (!resolveExecutable(binary)) {
     throw new AppError('TOOL_MISSING', `Coding Agent nicht installiert: ${binary}`);
   }
+  const prepared = prepareCommand(binary);
 
-  const child = spawn(binary, [], {
+  const child = spawn(prepared.file, [], {
     cwd: workspacePath,
     detached: true,
     stdio: 'ignore',
     windowsHide: true,
+    env: spawnEnv(),
+    ...(prepared.shell ? { shell: true } : {}),
   });
   child.unref();
 

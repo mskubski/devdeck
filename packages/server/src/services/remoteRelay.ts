@@ -14,7 +14,7 @@ import { audit } from './audit.js';
  */
 
 const PAIR_TIMEOUT_MS = 60_000;
-const MAX_LIFETIME_MS = 12 * 60 * 60_000;
+export const MAX_LIFETIME_MS = 4 * 60 * 60_000;
 const QUEUE_MAX_BYTES = 1024 * 1024;
 const HIGH_WATER = 8 * 1024 * 1024;
 export const MAX_SESSIONS_PER_MACHINE = 3;
@@ -37,6 +37,8 @@ export interface RemoteSession {
   bytes: number;
   ended: boolean;
   ip: string | null;
+  /** Gegenstellen, deren Sendepuffer gerade abläuft (je Ziel höchstens ein Timer). */
+  draining: Set<WebSocket>;
 }
 
 class Relay {
@@ -47,12 +49,23 @@ class Relay {
     this.timer.unref();
   }
 
+  /** Benutzer gesperrt oder gelöscht → laufende Sitzungen nicht weiterlaufen lassen. */
+  userBlocked(userId: string): boolean {
+    try {
+      const u = this.ctx.db.get<{ disabled: number }>('SELECT disabled FROM users WHERE id = ?', userId);
+      return !u || u.disabled === 1;
+    } catch {
+      return false;
+    }
+  }
+
   sweep(): void {
     const now = Date.now();
     for (const s of this.sessions.values()) {
       if (s.ended) continue;
       if (!s.paired && now - s.createdAt > PAIR_TIMEOUT_MS) end(this, s, 'timeout');
       else if (now - s.createdAt > MAX_LIFETIME_MS) end(this, s, 'max-lifetime');
+      else if (this.userBlocked(s.userId)) end(this, s, 'user-disabled');
       else {
         for (const ws of [s.agent, s.browser]) if (ws && ws.readyState === ws.OPEN) ws.ping();
       }
@@ -96,6 +109,7 @@ export function createRemoteSession(ctx: AppContext, opts: { machineId: string; 
     bytes: 0,
     ended: false,
     ip: opts.ip,
+    draining: new Set(),
   };
   relay.sessions.set(session.id, session);
   return session;
@@ -106,6 +120,32 @@ export function endRemoteSession(ctx: AppContext, id: string, reason: string): v
   const relay = relayFor(ctx);
   const s = relay.sessions.get(id);
   if (s) end(relay, s, reason);
+}
+
+/** Alle Fernzugriff-Sitzungen eines Benutzers beenden (Sperre, Deaktivierung, Passwortwechsel). Liefert die Anzahl. */
+export function endRemoteSessionsForUser(ctx: AppContext, userId: string, reason = 'user-disabled'): number {
+  const relay = relayFor(ctx);
+  let n = 0;
+  for (const s of relay.sessions.values()) {
+    if (!s.ended && s.userId === userId) {
+      end(relay, s, reason);
+      n += 1;
+    }
+  }
+  return n;
+}
+
+/** Alle Fernzugriff-Sitzungen einer Maschine beenden (z. B. beim Sperren/Widerrufen der Maschine). Liefert die Anzahl. */
+export function endRemoteSessionsForMachine(ctx: AppContext, machineId: string, reason = 'machine-locked'): number {
+  const relay = relayFor(ctx);
+  let n = 0;
+  for (const s of relay.sessions.values()) {
+    if (!s.ended && s.machineId === machineId) {
+      end(relay, s, reason);
+      n += 1;
+    }
+  }
+  return n;
 }
 
 function end(relay: Relay, s: RemoteSession, reason: string): void {
@@ -155,12 +195,15 @@ function forward(relay: Relay, s: RemoteSession, from: WebSocket, to: WebSocket 
     return;
   }
   to.send(buf, { binary: true });
-  if (to.bufferedAmount > HIGH_WATER) {
+  if (to.bufferedAmount > HIGH_WATER && !s.draining.has(to)) {
+    // Gegenseite ist zu langsam: Quelle anhalten, bis der Sendepuffer fast leer ist (nur ein Timer je Ziel)
+    s.draining.add(to);
     from.pause();
     const t = setInterval(() => {
-      if (s.ended || to.bufferedAmount < HIGH_WATER / 4) {
+      if (s.ended || to.readyState !== to.OPEN || to.bufferedAmount < HIGH_WATER / 4) {
         clearInterval(t);
-        if (!s.ended) from.resume();
+        s.draining.delete(to);
+        if (!s.ended && from.readyState === from.OPEN) from.resume();
       }
     }, 100);
     t.unref();

@@ -744,9 +744,21 @@ export async function runOne(ctx: AppContext, m: MonitorRow, fetchImpl?: typeof 
 }
 
 let lastPrune = 0;
+let tickInFlight = false;
 
 /** Zeitplan-Tick (alle ~20 s): fällige Monitore prüfen; Agent-Monitore ohne Rückmeldung auf „unbekannt“ setzen. */
 export async function runMonitorTick(ctx: AppContext, now = Date.now(), fetchImpl?: typeof fetch): Promise<number> {
+  // Überlappungsschutz: ein langsamer Lauf (Timeouts) darf nicht von dem nächsten 20-s-Tick doppelt gestartet werden
+  if (tickInFlight) return 0;
+  tickInFlight = true;
+  try {
+    return await runMonitorTickInner(ctx, now, fetchImpl);
+  } finally {
+    tickInFlight = false;
+  }
+}
+
+async function runMonitorTickInner(ctx: AppContext, now: number, fetchImpl?: typeof fetch): Promise<number> {
   const rows = ctx.db.all<MonitorRow>(
     `SELECT * FROM monitors WHERE enabled = 1 AND (project_id IS NULL OR project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL))`,
   );
@@ -756,8 +768,12 @@ export async function runMonitorTick(ctx: AppContext, now = Date.now(), fetchImp
   const queue = [...local];
   const worker = async (): Promise<void> => {
     for (let m = queue.shift(); m; m = queue.shift()) {
-      applyResult(ctx, m.id, await runOne(ctx, m, fetchImpl));
-      done += 1;
+      try {
+        applyResult(ctx, m.id, await runOne(ctx, m, fetchImpl));
+        done += 1;
+      } catch (err) {
+        console.error(`[DevDeck] Monitor ${m.id} konnte nicht ausgewertet werden:`, err);
+      }
     }
   };
   await Promise.all(Array.from({ length: Math.min(6, queue.length) }, worker));
@@ -772,8 +788,8 @@ export async function runMonitorTick(ctx: AppContext, now = Date.now(), fetchImp
     lastPrune = now;
     try {
       pruneChecks(ctx);
-    } catch {
-      /* Aufräumen ist nie wichtig genug, den Lauf zu stoppen */
+    } catch (err) {
+      console.error('[DevDeck] Aufräumen der Monitor-Prüfungen fehlgeschlagen:', err);
     }
   }
   return done;

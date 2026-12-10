@@ -4,8 +4,14 @@ import { VNC_PORT_MAX, VNC_PORT_MIN, chooseVncHost } from './remote.js';
 import { log } from './logger.js';
 import { insecureServerUrlProblem } from './config.js';
 
-const MAX_LIFETIME_MS = 12 * 60 * 60_000;
-const HIGH_WATER = 4 * 1024 * 1024;
+/** Maximale Dauer einer Fernzugriff-Sitzung (danach neu öffnen). */
+export const MAX_LIFETIME_MS = 2 * 60 * 60_000;
+/** Gleichzeitig offene Tunnel dieses Agenten. */
+export const MAX_CONCURRENT_TUNNELS = 2;
+/** Ab so vielen unversendeten Bytes im WebSocket wird das Lesen vom VNC-Server angehalten. */
+const HIGH_WATER = 1024 * 1024;
+
+let activeTunnels = 0;
 
 export interface TunnelOptions {
   serverUrl: string;
@@ -35,6 +41,19 @@ export async function openTunnel(opts: TunnelOptions): Promise<{ close(): void }
     throw new AppError('VALIDATION', 'Ungültige Sitzungsdaten');
   }
 
+  if (activeTunnels >= MAX_CONCURRENT_TUNNELS) {
+    throw new AppError('CONFLICT', `Es laufen bereits ${MAX_CONCURRENT_TUNNELS} Fernzugriff-Sitzungen auf dieser Maschine – bitte zuerst eine beenden`);
+  }
+  activeTunnels += 1; // Platz reservieren; wird in `close` (oder bei Aufbaufehlern) wieder freigegeben
+  try {
+    return await openTunnelChecked(opts);
+  } catch (err) {
+    activeTunnels -= 1;
+    throw err;
+  }
+}
+
+async function openTunnelChecked(opts: TunnelOptions): Promise<{ close(): void }> {
   const insecure = insecureServerUrlProblem(opts.serverUrl);
   if (insecure) {
     if (insecure.refuse) throw new AppError('FORBIDDEN', insecure.message);
@@ -76,6 +95,7 @@ export async function openTunnel(opts: TunnelOptions): Promise<{ close(): void }
   const close = (): void => {
     if (closed) return;
     closed = true;
+    activeTunnels -= 1;
     clearTimeout(lifetime);
     clearInterval(drain);
     socket.destroy();
@@ -101,6 +121,8 @@ export async function openTunnel(opts: TunnelOptions): Promise<{ close(): void }
     if (typeof d === 'string') return;
     bytes += d.byteLength;
     socket.write(Buffer.from(d));
+    // Ein WebSocket lässt sich nicht anhalten: staut sich der lokale VNC-Server, wird die Sitzung beendet statt Speicher zu füllen
+    if (socket.writableLength > 8 * HIGH_WATER) close();
   });
   socket.on('close', close);
   socket.on('error', close);

@@ -20,6 +20,7 @@ import type { AppContext } from '../context.js';
 import { requireUser, requireProjectRole, secretCapabilitiesFor } from '../auth/middleware.js';
 import { audit } from '../services/audit.js';
 import { VaultService } from '../vault/vault.js';
+import { retireVaultReference, vaultRowId } from '../vault/secretOps.js';
 
 export function vaultRoutes(ctx: AppContext): Router {
   const { db } = ctx;
@@ -346,9 +347,9 @@ export function vaultRoutes(ctx: AppContext): Router {
       if (!secret) throw new AppError('NOT_FOUND', 'Secret nicht gefunden');
 
       const version = secret.version + 1;
-      const aad = VaultService.aad(req.project!.id, secret.name, secret.environment, version);
-      // Dieselbe secretId als Vault-Row-Id wiederverwenden → ein Eintrag pro Secret, versioniert.
-      const vaultReference = requireVault().put(value, aad, secretId);
+      const aad = VaultService.aad(req.project!.id, secret.name, secret.environment, version, secretId);
+      // Pro Version eine eigene Vault-Zeile: die bisherige bleibt gültig, bis die DB den neuen Stand trägt (kein Waisenzustand)
+      const vaultReference = requireVault().put(value, aad, vaultRowId(secretId, version));
       const updatedAt = new Date().toISOString();
       db.run(
         'UPDATE secrets SET vault_reference = ?, version = ?, updated_at = ? WHERE id = ?',
@@ -357,6 +358,7 @@ export function vaultRoutes(ctx: AppContext): Router {
         updatedAt,
         secretId,
       );
+      retireVaultReference(ctx, secret.vault_reference, vaultReference);
       audit(db, {
         actor_type: 'user', actor_id: userId, actor_label: req.user!.email,
         action: 'secret.value.set', project_id: req.project!.id,

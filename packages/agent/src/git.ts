@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import { promisify } from 'node:util';
 import { AppError, type GitState } from '@devdeck/shared';
+import { resolveExecutable, spawnEnv } from './executables.js';
 
 const exec = promisify(execFile);
 
@@ -19,11 +20,11 @@ export async function git(
   env?: Record<string, string>,
 ): Promise<GitResult> {
   try {
-    const { stdout, stderr } = await exec('git', args, {
+    const { stdout, stderr } = await exec(resolveExecutable('git') ?? 'git', args, {
       cwd,
       timeout: timeoutMs,
       // Meldungen immer englisch, damit die Fehlererkennung auf deutschen/anderssprachigen Systemen greift
-      env: { ...process.env, LC_ALL: 'C', LANGUAGE: 'C', ...(env ?? {}) },
+      env: spawnEnv({ LC_ALL: 'C', LANGUAGE: 'C', ...(env ?? {}) }),
       windowsHide: true,
       maxBuffer: 10 * 1024 * 1024,
     });

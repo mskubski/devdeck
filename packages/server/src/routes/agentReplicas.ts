@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -11,6 +12,7 @@ import {
   STAGING_MAX_BYTES,
   completeStaging,
   getReplicaById,
+  stagingAdd,
   stagingUsage,
   transferFilePath,
   transferFiles,
@@ -50,9 +52,9 @@ export function mountReplicaTransferRoutes(router: Router, ctx: AppContext): voi
         const sha = String(req.headers['x-sha256'] ?? '').toLowerCase();
         if (!Number.isFinite(size) || size < 0) throw new AppError('VALIDATION', 'Content-Length fehlt');
         if (!/^[0-9a-f]{64}$/.test(sha)) throw new AppError('VALIDATION', 'X-Sha256 fehlt oder ist ungültig');
-        if (stagingUsage(ctx) + size > STAGING_MAX_BYTES) throw new AppError('CONFLICT', 'Der Zwischenspeicher auf dem Server ist voll');
+        if ((await stagingUsage(ctx)) + size > STAGING_MAX_BYTES) throw new AppError('CONFLICT', 'Der Zwischenspeicher auf dem Server ist voll');
         const dest = transferFilePath(ctx, row, bundle, req.query.path);
-        fs.mkdirSync(path.dirname(dest), { recursive: true });
+        await fsp.mkdir(path.dirname(dest), { recursive: true });
         const tmp = `${dest}.part`;
         const hash = createHash('sha256');
         let received = 0;
@@ -69,9 +71,10 @@ export function mountReplicaTransferRoutes(router: Router, ctx: AppContext): voi
             fs.createWriteStream(tmp, { mode: 0o600 }),
           );
           if (received !== size || hash.digest('hex') !== sha) throw new AppError('VALIDATION', 'Datei beschädigt übertragen (Größe oder Prüfsumme stimmt nicht)');
-          fs.renameSync(tmp, dest);
+          await fsp.rename(tmp, dest);
+          stagingAdd(ctx, received);
         } catch (err) {
-          fs.rmSync(tmp, { force: true });
+          await fsp.rm(tmp, { force: true });
           throw err;
         }
         res.status(204).end();
@@ -89,7 +92,7 @@ export function mountReplicaTransferRoutes(router: Router, ctx: AppContext): voi
     '/replicas/:replicaId/staging/:bundle/complete',
     asyncHandler(async (req, res) => {
       const { row, bundle } = replicaFor(req, 'source');
-      res.json({ data: { files: completeStaging(ctx, row, bundle, req.body) } });
+      res.json({ data: { files: await completeStaging(ctx, row, bundle, req.body) } });
     }),
   );
 
@@ -98,7 +101,7 @@ export function mountReplicaTransferRoutes(router: Router, ctx: AppContext): voi
     '/replicas/:replicaId/bundles/:bundle/files',
     asyncHandler(async (req, res) => {
       const { row, bundle } = replicaFor(req, 'target');
-      res.json({ data: { files: transferFiles(ctx, row, bundle) } });
+      res.json({ data: { files: await transferFiles(ctx, row, bundle) } });
     }),
   );
 
@@ -110,7 +113,7 @@ export function mountReplicaTransferRoutes(router: Router, ctx: AppContext): voi
       const file = transferFilePath(ctx, row, bundle, req.query.path);
       let size: number;
       try {
-        size = fs.statSync(file).size;
+        size = (await fsp.stat(file)).size;
       } catch {
         throw new AppError('NOT_FOUND', 'Datei nicht gefunden');
       }

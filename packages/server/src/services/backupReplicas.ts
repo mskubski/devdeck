@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { AppError, agentSupportsAction, isReplicableBundleName, isSafeTransferPath, BACKUP_MANIFEST_FILE, type TransferFile } from '@devdeck/shared';
 import type { AppContext } from '../context.js';
@@ -56,6 +57,52 @@ const STEP_TIMEOUT_MS = 3 * 3_600_000;
 /** Obergrenze für den Zwischenspeicher auf dem Server (Bytes). */
 export const STAGING_MAX_BYTES = Number(process.env.DEVDECK_REPLICA_STAGING_MAX_GB ?? 20) * 1024 ** 3;
 
+/** Marker in `cur_bundle` während des zweiten (löschenden) Prune-Schritts. */
+const PRUNE_DELETE_STEP = '(löscht)';
+/** Schonfrist: Backups, die jünger sind (nach dem Zeitstempel im Namen), löscht ein Abgleich nie auf der Replik. */
+const pruneGraceDays = (): number => {
+  const v = Number(process.env.DEVDECK_REPLICA_PRUNE_GRACE_DAYS ?? 3);
+  return Number.isFinite(v) && v >= 0 ? v : 3;
+};
+
+/** Zeitpunkt aus einem Backup-Namen (Projekt-Job `YYYY-MM-DD_HHMMSS`, System `devdeck-…Z`); null, wenn nicht lesbar. */
+export function bundleTime(name: string): number | null {
+  let iso: string | null = null;
+  const job = /^(\d{4}-\d{2}-\d{2})_(\d{2})(\d{2})(\d{2})$/.exec(name);
+  if (job) iso = `${job[1]}T${job[2]}:${job[3]}:${job[4]}Z`;
+  const sys = /^devdeck-(\d{4}-\d{2}-\d{2})T(\d{2})-(\d{2})-(\d{2})-(\d{3})Z$/.exec(name);
+  if (sys) iso = `${sys[1]}T${sys[2]}:${sys[3]}:${sys[4]}.${sys[5]}Z`;
+  const t = iso ? Date.parse(iso) : NaN;
+  return Number.isFinite(t) ? t : null;
+}
+
+export interface PrunePlan {
+  /** Dürfen diesen Lauf gelöscht werden (älteste zuerst). */
+  allowed: string[];
+  /** Beim Primären nicht mehr vorhanden, aber geschützt (Schonfrist oder Mengenlimit). */
+  protectedStale: string[];
+  /** Mengenlimit hat gegriffen. */
+  limitHit: boolean;
+}
+
+/**
+ * Welche Backups der Replik darf ein Lauf löschen? Schützt vor einem kompromittierten Primären, der der Replik „alles ist weg“ meldet:
+ * höchstens max(10, 20 %) der vorhandenen Backups je Lauf, nie alle, und nichts, das jünger als die Schonfrist ist.
+ */
+export function planReplicaPrune(present: string[], keep: string[], now: number, graceDays = pruneGraceDays()): PrunePlan {
+  const wanted = new Set(keep);
+  const stale = present.filter((n) => !wanted.has(n)).sort();
+  const graceMs = graceDays * 86_400_000;
+  const eligible = stale.filter((n) => {
+    const t = bundleTime(n);
+    return t !== null && now - t >= graceMs;
+  });
+  const cap = Math.max(0, Math.min(Math.max(10, Math.ceil(present.length * 0.2)), present.length - 1));
+  const allowed = eligible.slice(0, cap);
+  const allowedSet = new Set(allowed);
+  return { allowed, protectedStale: stale.filter((n) => !allowedSet.has(n)), limitHit: eligible.length > cap };
+}
+
 const pathFor = (platform: string): typeof path.posix => (platform === 'win32' ? path.win32 : path.posix);
 const parse = <T>(v: string | null | undefined, fallback: T): T => {
   try {
@@ -71,34 +118,57 @@ export const stagingRoot = (ctx: AppContext): string => path.join(ctx.config.dat
 export const stagingDir = (ctx: AppContext, replicaId: string, bundle: string): string => path.join(stagingRoot(ctx), replicaId, bundle);
 export const stagingIndex = (ctx: AppContext, replicaId: string, bundle: string): string => path.join(stagingRoot(ctx), replicaId, `${bundle}.index.json`);
 
-function dirSize(dir: string): number {
+/**
+ * Belegung des Zwischenspeichers. Der Verzeichnis-Walk läuft höchstens alle 30 Sekunden (Ergebnis zwischengespeichert);
+ * Uploads erhöhen den Zähler sofort (`stagingAdd`), damit parallele Uploads die Obergrenze trotzdem einhalten.
+ */
+let usageCache: { dir: string; at: number; bytes: number } | null = null;
+const USAGE_TTL_MS = 30_000;
+
+async function dirSize(dir: string): Promise<number> {
   let total = 0;
-  const walk = (d: string): void => {
+  const walk = async (d: string): Promise<void> => {
     let entries: fs.Dirent[];
     try {
-      entries = fs.readdirSync(d, { withFileTypes: true });
+      entries = await fsp.readdir(d, { withFileTypes: true });
     } catch {
       return;
     }
     for (const e of entries) {
       const full = path.join(d, e.name);
-      if (e.isDirectory()) walk(full);
+      if (e.isDirectory()) await walk(full);
       else {
         try {
-          total += fs.statSync(full).size;
+          total += (await fsp.stat(full)).size;
         } catch {
           /* verschwunden */
         }
       }
     }
   };
-  walk(dir);
+  await walk(dir);
   return total;
 }
 
-export const stagingUsage = (ctx: AppContext): number => dirSize(stagingRoot(ctx));
+export async function stagingUsage(ctx: AppContext): Promise<number> {
+  const dir = stagingRoot(ctx);
+  const now = Date.now();
+  if (!usageCache || usageCache.dir !== dir || now - usageCache.at > USAGE_TTL_MS) {
+    usageCache = { dir, at: now, bytes: await dirSize(dir) };
+  }
+  return usageCache.bytes;
+}
+
+/** Zähler nach einem abgeschlossenen Upload erhöhen (Bytes) bzw. nach dem Aufräumen verwerfen. */
+export function stagingAdd(ctx: AppContext, bytes: number): void {
+  if (usageCache && usageCache.dir === stagingRoot(ctx)) usageCache.bytes += bytes;
+}
+export const stagingInvalidate = (): void => {
+  usageCache = null;
+};
 
 export function clearStaging(ctx: AppContext, replicaId: string, bundle?: string): void {
+  stagingInvalidate();
   if (bundle) {
     fs.rmSync(stagingDir(ctx, replicaId, bundle), { recursive: true, force: true });
     fs.rmSync(stagingIndex(ctx, replicaId, bundle), { force: true });
@@ -294,13 +364,24 @@ function startPrune(ctx: AppContext, row: ReplicaRow): void {
     return;
   }
   const keep = primaryBundles(ctx, row);
+  // Schritt 1 löscht nie: Der Agent meldet nur, was auf der Replik liegt. Gelöscht wird erst im zweiten Schritt (siehe `planReplicaPrune`),
+  // damit der Server die Menge und das Alter der Löschungen begrenzen kann.
   const id = enqueueCommand(ctx.db, {
     machineId: row.machine_id, action: 'backup.prune',
-    // Ohne Backups beim Primären wird nie etwas gelöscht (z. B. wenn dessen Ordner gerade nicht lesbar war)
-    payload: { replica_id: row.id, target_dir: row.target_dir, keep, delete: keep.length > 0 },
+    payload: { replica_id: row.id, target_dir: row.target_dir, keep, delete: false },
     ttlSeconds: 3600,
   });
   setState(ctx, row, { state: 'pruning', cur_command_id: id, cur_bundle: null, last_message: 'Prüft die Replik …' });
+}
+
+/** Schritt 2: begrenzt löschen. Alles, was nicht gelöscht werden darf, wird dem Agenten als „behalten“ mitgegeben. */
+function startPruneDelete(ctx: AppContext, row: ReplicaRow, keep: string[], plan: PrunePlan): void {
+  const id = enqueueCommand(ctx.db, {
+    machineId: row.machine_id, action: 'backup.prune',
+    payload: { replica_id: row.id, target_dir: row.target_dir, keep: [...new Set([...keep, ...plan.protectedStale])], delete: true },
+    ttlSeconds: 3600,
+  });
+  setState(ctx, row, { state: 'pruning', cur_command_id: id, cur_bundle: PRUNE_DELETE_STEP, last_message: `Räumt ${plan.allowed.length} veraltete Backup${plan.allowed.length === 1 ? '' : 's'} auf der Replik auf …` });
 }
 
 function startTransfer(ctx: AppContext, row: ReplicaRow, bundle: string): void {
@@ -314,7 +395,7 @@ function startTransfer(ctx: AppContext, row: ReplicaRow, bundle: string): void {
     finish(ctx, row, false, 'Die Maschine mit dem Primär-Backup ist offline – wird beim nächsten Abgleich nachgeholt');
     return;
   }
-  if (stagingUsage(ctx) > STAGING_MAX_BYTES) {
+  if (usageCache && usageCache.dir === stagingRoot(ctx) && usageCache.bytes > STAGING_MAX_BYTES) {
     finish(ctx, row, false, 'Der Zwischenspeicher auf dem Server ist voll – Abgleich später erneut');
     return;
   }
@@ -373,6 +454,22 @@ function stepReplica(ctx: AppContext, row: ReplicaRow, now: number): void {
     const present = Array.isArray(cmd.result?.present) ? (cmd.result!.present as unknown[]).filter((n): n is string => typeof n === 'string' && isReplicableBundleName(n)) : [];
     ctx.db.run('UPDATE backup_replicas SET present_json = ? WHERE id = ?', JSON.stringify(present), row.id);
     const fresh = getReplicaById(ctx, row.id)!;
+    if (row.cur_bundle !== PRUNE_DELETE_STEP) {
+      const keep = primaryBundles(ctx, fresh);
+      // Ohne Backups beim Primären wird nie etwas gelöscht (z. B. wenn dessen Ordner gerade nicht lesbar war)
+      const plan = keep.length > 0 ? planReplicaPrune(present, keep, now) : null;
+      if (plan && plan.limitHit) {
+        audit(ctx.db, {
+          actor_type: 'system', actor_label: 'replikation', action: 'backup.replica.prune_limited', machine_id: fresh.machine_id, target_type: 'backup_replica', target_id: fresh.id,
+          result: 'failure',
+          detail: { allowed: plan.allowed.length, protected: plan.protectedStale.length, limit_hit: plan.limitHit, present: present.length },
+        });
+      }
+      if (plan && plan.allowed.length > 0) {
+        startPruneDelete(ctx, fresh, keep, plan);
+        return;
+      }
+    }
     const bundle = nextMissing(ctx, fresh);
     if (!bundle) {
       const n = primaryBundles(ctx, fresh).length;
@@ -424,43 +521,39 @@ export function runReplicaTick(ctx: AppContext, now = Date.now()): void {
 // ───────────────────────────── Übertragung (Agent ↔ Server) ─────────────────────────────
 
 /** Dateiliste eines Backups für den Ziel-Agenten: aus dem Staging (Projekt-Job) bzw. direkt aus dem Server-Ordner (System). */
-export function transferFiles(ctx: AppContext, row: ReplicaRow, bundle: string): TransferFile[] {
+export async function transferFiles(ctx: AppContext, row: ReplicaRow, bundle: string): Promise<TransferFile[]> {
   if (row.scope === 'job') {
-    const files = parse<TransferFile[]>(fs.existsSync(stagingIndex(ctx, row.id, bundle)) ? fs.readFileSync(stagingIndex(ctx, row.id, bundle), 'utf8') : null, []);
+    let raw: string | null = null;
+    try {
+      raw = await fsp.readFile(stagingIndex(ctx, row.id, bundle), 'utf8');
+    } catch {
+      raw = null;
+    }
+    const files = parse<TransferFile[]>(raw, []);
     if (!files.length) throw new AppError('NOT_FOUND', 'Backup liegt nicht im Zwischenspeicher');
     return files;
   }
   const dir = systemBundleDir(ctx, bundle);
   if (!dir) throw new AppError('NOT_FOUND', 'System-Backup nicht gefunden');
   const out: TransferFile[] = [];
-  const walk = (d: string, prefix: string): void => {
-    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+  const walk = async (d: string, prefix: string): Promise<void> => {
+    for (const e of await fsp.readdir(d, { withFileTypes: true })) {
       const rel = prefix ? `${prefix}/${e.name}` : e.name;
-      if (e.isDirectory()) walk(path.join(d, e.name), rel);
+      if (e.isDirectory()) await walk(path.join(d, e.name), rel);
       else if (e.isFile()) {
         const full = path.join(d, e.name);
-        out.push({ path: rel, sha256: sha256Sync(full), bytes: fs.statSync(full).size });
+        out.push({ path: rel, sha256: await sha256Stream(full), bytes: (await fsp.stat(full)).size });
       }
     }
   };
-  walk(dir, '');
+  await walk(dir, '');
   return out;
 }
 
-function sha256Sync(file: string): string {
-  // Dateien eines System-Backups sind klein (Datenbank-Snapshots); in Blöcken lesen, damit der Speicher nicht wächst
+/** Prüfsumme als Stream (blockiert den Event-Loop nicht, belegt keinen Speicher in Dateigröße). */
+export async function sha256Stream(file: string): Promise<string> {
   const hash = createHash('sha256');
-  const fd = fs.openSync(file, 'r');
-  try {
-    const buf = Buffer.alloc(1 << 20);
-    for (;;) {
-      const n = fs.readSync(fd, buf, 0, buf.length, null);
-      if (n <= 0) break;
-      hash.update(buf.subarray(0, n));
-    }
-  } finally {
-    fs.closeSync(fd);
-  }
+  for await (const chunk of fs.createReadStream(file)) hash.update(chunk as Buffer);
   return hash.digest('hex');
 }
 
@@ -475,7 +568,7 @@ export function transferFilePath(ctx: AppContext, row: ReplicaRow, bundle: strin
 }
 
 /** Schreibt die Dateiliste des Zwischenspeichers, nachdem die Quelle alle Dateien übergeben hat; prüft Vollständigkeit. */
-export function completeStaging(ctx: AppContext, row: ReplicaRow, bundle: string, raw: unknown): number {
+export async function completeStaging(ctx: AppContext, row: ReplicaRow, bundle: string, raw: unknown): Promise<number> {
   const list = (raw as { files?: unknown })?.files;
   if (!Array.isArray(list) || list.length === 0 || list.length > 200_000) throw new AppError('VALIDATION', 'files: Liste der Dateien erwartet');
   const files: TransferFile[] = [];
@@ -487,7 +580,7 @@ export function completeStaging(ctx: AppContext, row: ReplicaRow, bundle: string
     const full = transferFilePath(ctx, row, bundle, p);
     let size: number;
     try {
-      size = fs.statSync(full).size;
+      size = (await fsp.stat(full)).size;
     } catch {
       throw new AppError('VALIDATION', `Datei fehlt im Zwischenspeicher: ${p}`);
     }
@@ -495,7 +588,7 @@ export function completeStaging(ctx: AppContext, row: ReplicaRow, bundle: string
     files.push({ path: p, sha256: sha, bytes: size });
   }
   if (!files.some((f) => f.path === BACKUP_MANIFEST_FILE)) throw new AppError('VALIDATION', 'Das Backup enthält kein Manifest');
-  fs.writeFileSync(stagingIndex(ctx, row.id, bundle), JSON.stringify(files));
+  await fsp.writeFile(stagingIndex(ctx, row.id, bundle), JSON.stringify(files));
   return files.length;
 }
 
@@ -514,7 +607,7 @@ export function replicaDto(ctx: AppContext, row: ReplicaRow | undefined): Record
     enabled: row.enabled === 1,
     state: row.state,
     busy: row.state !== 'idle',
-    current_bundle: row.cur_bundle,
+    current_bundle: row.state === 'pruning' ? null : row.cur_bundle,
     last_check_at: row.last_check_at,
     last_sync_at: row.last_sync_at,
     last_ok: row.last_ok === null ? null : row.last_ok === 1,
