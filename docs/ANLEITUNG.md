@@ -155,9 +155,11 @@ wird (nicht zwingend auf dem Server selbst). Pro Maschine braucht es einmalig:
 
 1. Im Projekt → Tab **Workspaces** → **„+ Workspace registrieren“**: lokalen Pfad auf dem
    Entwicklungsrechner und die zugehörige Maschine angeben.
-2. **Sync** prüft den Git-Status und aktualisiert nur per Fast-Forward – bei lokalen,
-   nicht committeten Änderungen bricht der Agent sicherheitshalber ab, statt etwas zu
-   überschreiben.
+2. **Sync** prüft den Git-Status und aktualisiert nur per Fast-Forward. Laufende, nicht
+   committete Arbeit bleibt erhalten: Sie stoppt den Sync nur, wenn das Update dieselben
+   Dateien ändern würde (dann nennt die Meldung genau diese Dateien); Git verweigert zusätzlich
+   jedes Überschreiben. „Zusammenführen & syncen“ und Deploy verlangen weiterhin einen sauberen Stand
+   (Agent ab 0.19.7, ältere Agents stoppen bei jeder lokalen Änderung).
 3. **Provision** richtet einen neuen/leeren Workspace komplett ein (Clone, Toolchain-Check,
    Dependencies, autorisierte Secrets/`.env`, Coding-Context).
 

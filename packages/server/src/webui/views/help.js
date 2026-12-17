@@ -363,8 +363,8 @@ npm run build</pre>
         (z. B. Ordner nicht vorhanden → Provision) · <strong>unknown</strong> = noch nicht geprüft. <em>Ein Klick auf den Status zeigt jeden Prüfpunkt mit Begründung.</em>
         Geprüft wird automatisch beim Registrieren/Ändern, bei Sync/Provision und – falls noch nie geprüft – sobald der Agent sich meldet;
         mit <em>Prüfen</em> geht es jederzeit manuell (read-only, ohne zu synchronisieren).</p>
-        <p><strong>Sync</strong> prüft zuerst den Git-Status. Gibt es nicht committete, lokale Änderungen,
-        <strong>bricht der Agent sofort ab</strong> (nichts wird überschrieben) – erst danach folgen
+        <p><strong>Sync</strong> prüft zuerst den Git-Status. Nicht committete, lokale Änderungen bleiben erhalten; betreffen sie Dateien,
+        die das Update ebenfalls ändert, <strong>bricht der Agent sofort ab</strong> und nennt diese Dateien (nichts wird überschrieben; „Zusammenführen“ verlangt einen sauberen Stand) – erst danach folgen
         <code>fetch</code> + <code>pull --ff-only</code> (nie <code>reset</code>/<code>stash</code>/<code>clean</code>),
         ein Dependency-Check und ein Context-Refresh.</p>
         <p><strong>Branch abgewichen?</strong> Liegen auf der Maschine Commits, die nicht auf GitHub sind (z. B. Selbstheilungs-Commits eines Servers), während GitHub neue bekommen hat, ist ein reines Vorspulen nicht möglich. Der Sync bricht dann mit

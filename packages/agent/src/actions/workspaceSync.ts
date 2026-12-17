@@ -4,7 +4,7 @@ import { AppError } from '@devdeck/shared';
 import { registerAction } from './index.js';
 import { resolveWorkspacePath } from './workspaceStatus.js';
 import { loadManifest } from '../manifest.js';
-import { gitStatus, isGitRepo, pullFFOnly } from '../git.js';
+import { dirtyPaths, gitStatus, incomingChangedFiles, isGitRepo, pullFFOnly } from '../git.js';
 import { buildReadiness } from '../readiness.js';
 import { installDependencies, lockfileHash } from '../dependencies.js';
 import { writeContextFiles } from '../contextFiles.js';
@@ -13,7 +13,7 @@ import { fileList } from '../deploy.js';
 
 /**
  * workspace.sync – SICHERER Workspace-Sync (Spezifikation §10):
- * Git-Status → bei local changes STOP → fetch + pull --ff-only →
+ * Git-Status → lokale Änderungen, die das Update berühren würde → STOP → fetch + pull --ff-only →
  * Dependency-Check → Secret-Checks → Context-Refresh → Readiness.
  * Nie reset/stash/clean – nicht committete Änderungen werden nie überschrieben.
  */
@@ -29,17 +29,28 @@ registerAction('workspace.sync', async (ctx) => {
     throw new AppError('GIT_UNREACHABLE', 'Workspace ist kein Git-Repository – Sync gestoppt');
   }
   const gitState = await gitStatus(workspacePath);
+  const strategy = ctx.payload.strategy === 'merge' ? 'merge' : 'ff';
+  let keptLocalChanges = 0;
   if (gitState.dirty) {
-    throw new AppError(
-      'GIT_DIRTY',
-      `STOP: ${gitState.files.length} lokale, nicht committete Änderung(en): ${fileList(gitState.files)}. ` +
-        'Es wurde nichts verändert – bitte committen oder stashen und erneut syncen.',
-      { files: gitState.files.slice(0, 50) },
-    );
+    // Laufende Arbeit blockiert den Sync nur, wenn das Update dieselben Dateien ändern würde.
+    // Git selbst verweigert zusätzlich jedes Überschreiben (pull --ff-only bricht dann ohne Änderung ab).
+    // Zusammenführen (Merge-Commit) verlangt weiterhin einen sauberen Stand.
+    const local = dirtyPaths(gitState.files);
+    const incoming = strategy === 'merge' ? new Set<string>() : await incomingChangedFiles(workspacePath);
+    const overlap = strategy === 'merge' ? local : local.filter((f) => incoming.has(f));
+    if (overlap.length > 0) {
+      const which = strategy === 'merge' ? 'lokale, nicht committete Änderung(en)' : 'lokale Änderung(en) an Dateien, die das Update ebenfalls ändert';
+      throw new AppError(
+        'GIT_DIRTY',
+        `STOP: ${overlap.length} ${which}: ${fileList(overlap)}. ` +
+          'Es wurde nichts verändert – diese Dateien committen oder stashen und erneut syncen.',
+        { files: overlap.slice(0, 50) },
+      );
+    }
+    keptLocalChanges = local.length;
   }
 
   // 2) Sicheres Git-Update (nur Fast-Forward)
-  const strategy = ctx.payload.strategy === 'merge' ? 'merge' : 'ff';
   await pullFFOnly(workspacePath, strategy);
   const afterSync = await gitStatus(workspacePath);
 
@@ -101,6 +112,7 @@ registerAction('workspace.sync', async (ctx) => {
     local_path: workspacePath,
     git: afterSync as unknown as Record<string, unknown>,
     dependency_action: dependencyAction,
+    ...(keptLocalChanges ? { local_changes_kept: keptLocalChanges } : {}),
     ...(dependencySkipped ? { dependency_message: dependencySkipped } : {}),
     secrets: secretState,
     context: contextState,
