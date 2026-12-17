@@ -2,6 +2,11 @@
 
 ## Unreleased - 2026-10-23
 
+### Added
+- **Deploy-Branch je Workspace** (Agent 0.19.6, Migration v27): „Deploy“ holt nicht mehr nur den Branch, auf dem die Maschine gerade steht, sondern den Deploy-Branch des Workspaces (Standard: Standard-Branch des Projekts, meist `main`) und wechselt notfalls dorthin. So landet Code vom PC auf dem Server, auch wenn beide auf unterschiedlichen Branches standen: auf dem PC pushen → per Pull Request mergen → auf dem Server **Deploy**. Im Deploy-Dialog lässt sich einmalig ein anderer Branch wählen (auf Wunsch als Deploy-Branch merken); einstellbar auch unter **Bearbeiten**.
+  - **Schutz:** Ein Wechsel, der Commits aus dem laufenden Stand entfernen würde (gepusht, aber nicht im Ziel-Branch), läuft nur nach Rückfrage („Trotzdem wechseln“); Commits, die nur auf der Maschine liegen, verhindern den Wechsel immer.
+  - **Hinweis:** Stehen die Workspaces eines Projekts auf unterschiedlichen Branches, erklärt der Tab „Workspaces“ das jetzt oben; die Branch-Spalte zeigt den tatsächlich ausgecheckten Branch und den Deploy-Branch.
+
 ### Security
 - **Härtung aus dem Code-Audit (Priorität 2)** (Agent 0.19.5, bitte Agents mit aktualisieren):
   - **Aufräumen und Geschwindigkeit:** Erledigte Agent-Aufträge (14 Tage) und Audit-Einträge (365 Tage) werden täglich bereinigt (`DEVDECK_RETENTION_COMMANDS_DAYS`, `DEVDECK_RETENTION_AUDIT_DAYS`); der Issue-Abgleich schreibt nur noch bei Änderungen/Fehlern ins Audit-Log. Neue Indizes und eine eigene Spalte statt `json_extract`-Suchen, Maschinenliste ohne Einzelabfragen (Migration v26).

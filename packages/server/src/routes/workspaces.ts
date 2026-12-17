@@ -22,6 +22,7 @@ interface WorkspaceRow {
   local_path: string;
   repo_remote: string | null;
   branch: string | null;
+  deploy_branch?: string | null;
   status: string;
   last_git_commit: string | null;
   last_sync_at: string | null;
@@ -51,7 +52,17 @@ function toWorkspaceDto(row: WorkspaceRow): WorkspaceDto {
   };
 }
 
-const WS_COLUMNS = `id, project_id, machine_id, owner_user_id, local_path, repo_remote, branch,
+/** Gültiger Git-Branch-Name für Deploy (kein führendes „-“, keine Shell-/Ref-Sonderzeichen). */
+export function validBranchName(v: unknown): string | null {
+  if (typeof v !== 'string') return null;
+  const b = v.trim();
+  if (!/^[\w./-]{1,200}$/.test(b) || b.startsWith('-') || b.startsWith('/') || b.endsWith('/') || b.endsWith('.lock') || b.includes('..') || b.includes('//')) {
+    return null;
+  }
+  return b;
+}
+
+const WS_COLUMNS = `id, project_id, machine_id, owner_user_id, local_path, repo_remote, branch, deploy_branch,
                     status, last_git_commit, last_sync_at, last_context_sync_at,
                     created_at, updated_at, readiness_json, git_json, checked_at`;
 
@@ -239,6 +250,16 @@ export function workspaceRoutes(ctx: AppContext): Router {
       const repoRemote = optionalString(req.body, 'repo_remote', 500);
       const branch = optionalString(req.body, 'branch', 200);
       const machineId = optionalString(req.body, 'machine_id', 64);
+      // deploy_branch: Name setzen, leerer String = zurück auf den Standard-Branch des Projekts
+      let deployBranch: string | null | undefined;
+      if (req.body?.deploy_branch !== undefined) {
+        const raw = req.body.deploy_branch;
+        if (raw === null || (typeof raw === 'string' && raw.trim() === '')) deployBranch = null;
+        else {
+          deployBranch = validBranchName(raw);
+          if (!deployBranch) throw new AppError('VALIDATION', 'deploy_branch ist kein gültiger Branch-Name');
+        }
+      }
 
       if (machineId && machineId !== ws.machine_id) assertMachineUsable(db, machineId, ws.project_id, user);
       const effectiveMachine = machineId ?? ws.machine_id;
@@ -261,12 +282,15 @@ export function workspaceRoutes(ctx: AppContext): Router {
            repo_remote = COALESCE(?, repo_remote),
            branch = COALESCE(?, branch),
            machine_id = COALESCE(?, machine_id),
+           deploy_branch = CASE WHEN ? THEN ? ELSE deploy_branch END,
            updated_at = ?
          WHERE id = ?`,
         localPath,
         repoRemote,
         branch,
         machineId,
+        deployBranch !== undefined ? 1 : 0,
+        deployBranch ?? null,
         new Date().toISOString(),
         ws.id,
       );
@@ -280,7 +304,7 @@ export function workspaceRoutes(ctx: AppContext): Router {
         target_type: 'workspace',
         target_id: ws.id,
         result: 'success',
-        detail: { from_path: ws.local_path, local_path: effectivePath, branch, repo_remote: repoRemote },
+        detail: { from_path: ws.local_path, local_path: effectivePath, branch, repo_remote: repoRemote, ...(deployBranch !== undefined ? { deploy_branch: deployBranch } : {}) },
       });
       if (localPath || machineId) requestWorkspaceStatus(db, loadWorkspace(ws.id), user.id, true);
       res.json({ data: toWorkspaceDto(loadWorkspace(ws.id)) });
@@ -377,10 +401,22 @@ export function workspaceRoutes(ctx: AppContext): Router {
         'SELECT default_branch FROM projects WHERE id = ?',
         ws.project_id,
       );
+      // Ziel: ausdrücklich gewählter Branch > Deploy-Branch des Workspaces > Standard-Branch des Projekts > main.
+      // Bewusst NICHT der gerade ausgecheckte Branch – sonst landet nie, was auf einem anderen Rechner/Branch entstanden ist.
+      let target: string | null = null;
+      if (req.body?.branch !== undefined && req.body.branch !== null && req.body.branch !== '') {
+        target = validBranchName(req.body.branch);
+        if (!target) throw new AppError('VALIDATION', 'branch ist kein gültiger Branch-Name');
+      }
+      target = target ?? ws.deploy_branch ?? validBranchName(project?.default_branch) ?? 'main';
+      const allowSwitch = req.body?.allow_switch === true;
+      if (req.body?.remember === true && target !== ws.deploy_branch) {
+        db.run('UPDATE workspaces SET deploy_branch = ?, updated_at = ? WHERE id = ?', target, new Date().toISOString(), ws.id);
+      }
       const commandId = enqueueForWorkspace(
         ws,
         'workspace.deploy',
-        { branch: ws.branch ?? project?.default_branch ?? null },
+        { branch: target, ...(allowSwitch ? { allow_switch: true } : {}) },
         user.id,
       );
       audit(db, {
@@ -393,9 +429,9 @@ export function workspaceRoutes(ctx: AppContext): Router {
         target_type: 'workspace',
         target_id: ws.id,
         result: 'success',
-        detail: { command_id: commandId },
+        detail: { command_id: commandId, branch: target, from_branch: ws.branch, allow_switch: allowSwitch },
       });
-      res.status(202).json({ data: { command_id: commandId } });
+      res.status(202).json({ data: { command_id: commandId, branch: target } });
     }),
   );
 

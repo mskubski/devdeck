@@ -234,6 +234,47 @@ describe('Workspace Deploy (Server)', () => {
     expect(res.body.error.message).toContain('0.7.0');
   });
 
+  const deployPayload = async (): Promise<Record<string, unknown>> => {
+    const poll = await srv.request('GET', '/api/agent/commands?wait=0', { token: machineToken });
+    const cmd = poll.body.data.find((c: any) => c.action === 'workspace.deploy');
+    srv.ctx.db.run(`UPDATE agent_commands SET status = 'done' WHERE action = 'workspace.deploy'`);
+    return cmd.payload;
+  };
+
+  it('holt den Standard-Branch, nicht den gerade ausgecheckten Branch der Maschine', async () => {
+    srv.ctx.db.run(`UPDATE workspaces SET branch = 'feature/routing-testsatz' WHERE id = ?`, wsId);
+    await srv.request('POST', `/api/workspaces/${wsId}/deploy`, { cookie, body: { confirm: true } });
+    expect(await deployPayload()).toMatchObject({ branch: 'main' });
+  });
+
+  it('nutzt den Deploy-Branch des Workspaces, einen gewählten Branch und merkt ihn auf Wunsch', async () => {
+    const patched = await srv.request('PATCH', `/api/workspaces/${wsId}`, { cookie, body: { deploy_branch: 'release' } });
+    expect(patched.body.data.deploy_branch).toBe('release');
+    await srv.request('POST', `/api/workspaces/${wsId}/deploy`, { cookie, body: { confirm: true } });
+    expect(await deployPayload()).toMatchObject({ branch: 'release' });
+
+    const res = await srv.request('POST', `/api/workspaces/${wsId}/deploy`, {
+      cookie, body: { confirm: true, branch: 'feature/klein-pee-video', remember: true, allow_switch: true },
+    });
+    expect(res.body.data.branch).toBe('feature/klein-pee-video');
+    expect(await deployPayload()).toMatchObject({ branch: 'feature/klein-pee-video', allow_switch: true });
+    const ws = srv.ctx.db.get<{ deploy_branch: string }>('SELECT deploy_branch FROM workspaces WHERE id = ?', wsId);
+    expect(ws?.deploy_branch).toBe('feature/klein-pee-video');
+
+    // leer = zurück auf den Standard-Branch
+    const reset = await srv.request('PATCH', `/api/workspaces/${wsId}`, { cookie, body: { deploy_branch: '' } });
+    expect(reset.body.data.deploy_branch).toBeNull();
+  });
+
+  it('lehnt ungültige Branch-Namen ab', async () => {
+    for (const bad of ['-x', '../etc', 'a b', 'a;rm', 'x.lock']) {
+      const res = await srv.request('POST', `/api/workspaces/${wsId}/deploy`, { cookie, body: { confirm: true, branch: bad } });
+      expect(res.status).toBe(400);
+    }
+    const res = await srv.request('PATCH', `/api/workspaces/${wsId}`, { cookie, body: { deploy_branch: '--force' } });
+    expect(res.status).toBe(400);
+  });
+
   it('verlangt Maintainer-Rechte', async () => {
     await srv.request('POST', '/api/users', { cookie, body: { email: 'dev@devdeck.test', password: 'dev-pass-123456' } });
     const users = srv.ctx.db.get<{ id: string }>(`SELECT id FROM users WHERE email = 'dev@devdeck.test'`)!;

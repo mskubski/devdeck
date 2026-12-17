@@ -377,7 +377,8 @@ npm run build</pre>
         Readiness bewerten. Trifft Provision auf ein nicht-leeres, nicht-Git-Verzeichnis, bricht es mit einer
         Rückfrage ab, statt etwas zu überschreiben.</p>
         <p><strong>Deploy</strong> (Maintainer, nur Linux-Maschinen, Agent ab 0.8.0): Bringt eine <em>produktiv laufende</em> Software auf den neuesten Stand.
-        Ablauf: Arbeitskopie muss sauber sein (sonst Abbruch, nichts verändert) → <code>fetch</code> + Fast-Forward auf den Branch des Workspaces (sonst Standard-Branch des Projekts)
+        Ablauf: Arbeitskopie muss sauber sein (sonst Abbruch, nichts verändert) → <code>fetch</code> + Fast-Forward auf den <em>Deploy-Branch</em> des Workspaces (einstellbar unter „Bearbeiten“, sonst Standard-Branch des Projekts; im Deploy-Dialog einmalig änderbar) – die Maschine wechselt dabei notfalls auf diesen Branch.
+        Commits, die nur auf der Maschine liegen, verhindern den Wechsel; gepushte Commits, die im Ziel fehlen, nur nach Rückfrage. So kommt Code vom PC auch dann auf den Server, wenn beide auf verschiedenen Branches standen: pushen → per Pull Request mergen → Deploy
         → <code>deploy</code>-Block aus <code>.devdeck/workspace.yaml</code> lesen → optional Installationsbefehl (nur wenn es neuen Code gab) → die genannten systemd-<em>Benutzer</em>dienste
         der Reihe nach neu starten → Gesundheitsprüfung (HTTP-Antwort 2xx einer Adresse auf localhost, sonst <code>systemctl --user is-active</code>). Wird ein Dienst nicht gesund oder scheitert ein Schritt,
         geht der Workspace automatisch auf den alten Commit zurück und die Dienste starten mit dem alten Stand neu. Das Ergebnis (Commits vorher/nachher, jeder Schritt) steht im Dialog und im Tab <em>Sync-Log</em>.

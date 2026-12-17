@@ -188,7 +188,7 @@ The **Autostart** toggle next to every machine (and on its detail page) adds the
 ### Deploying a project that runs on a machine
 
 For software that runs productively on a registered Linux machine (e.g. a Python service as systemd *user* units), **Projects → Workspaces → Deploy** (maintainers, agent ≥ 0.8.0) does what you would otherwise do by hand:
-requires a clean working copy, fast-forwards to the workspace branch (else the project's default branch), reads the `deploy` block of the versioned `.devdeck/workspace.yaml`, optionally runs the install command (only if there was new code),
+requires a clean working copy, fast-forwards to the workspace's deploy branch (set under *Edit* or once in the deploy dialog; default: the project's default branch) and switches the checkout to it if needed – refusing when that would drop unpushed commits and asking first when pushed commits are missing from the target, reads the `deploy` block of the versioned `.devdeck/workspace.yaml`, optionally runs the install command (only if there was new code),
 restarts the listed units one after another and checks them (HTTP 2xx on a localhost URL, otherwise `systemctl --user is-active`). If a step fails or a service is unhealthy, the workspace is reset to the previous commit and the services are restarted with it.
 Each step is shown in the dialog and in the **Sync-Log** tab; only units from the manifest are ever restarted – no free-form commands.
 

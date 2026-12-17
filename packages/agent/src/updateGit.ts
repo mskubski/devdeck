@@ -20,7 +20,27 @@ export interface GitMove {
  * statt an „no such ref was fetched“ zu scheitern. Vorausgesetzt: der Baum ist sauber (vom Aufrufer geprüft).
  * Nie reset/stash; ein Update, das nicht per Fast-Forward möglich ist, bricht ab.
  */
-export async function fastForwardToTarget(root: string, target = updateBranch()): Promise<GitMove> {
+export interface SwitchGuard {
+  /** Vor einem Branch-Wechsel prüfen, ob der bisherige Branch Commits hat, die auf dem Ziel fehlen (Deploy). */
+  guard: boolean;
+  /** Ausdrücklich bestätigt: gepushte, aber nicht im Ziel enthaltene Commits dürfen aus dem laufenden Stand verschwinden. */
+  allowSwitch?: boolean;
+}
+
+/** Fehlertext, wenn ein Wechsel Commits aus dem laufenden Stand entfernen würde; beginnt immer mit „Branch-Wechsel“ (die Oberfläche bietet dann „Trotzdem wechseln“ an). */
+export function switchMessage(from: string, target: string, commits: string[]): string {
+  const shown = commits.slice(0, 5).map((l) => `„${l}“`).join(', ');
+  return `Branch-Wechsel von „${from}“ auf „${target}“ würde ${commits.length} Commit(s) aus dem laufenden Stand entfernen, die nicht in origin/${target} enthalten sind: `
+    + `${shown}${commits.length > 5 ? ' …' : ''}. Es wurde nichts verändert. `
+    + `Lösung: „${from}“ per Pull Request nach „${target}“ mergen und erneut deployen – oder „Trotzdem wechseln“ (die Commits bleiben auf dem Remote-Branch erhalten).`;
+}
+
+async function commitLines(root: string, args: string[]): Promise<string[]> {
+  const res = await git(root, ['log', '--format=%h %s', '--max-count=50', ...args]);
+  return res.code === 0 ? res.stdout.split('\n').map((l) => l.trim()).filter(Boolean) : [];
+}
+
+export async function fastForwardToTarget(root: string, target = updateBranch(), opts: SwitchGuard = { guard: false }): Promise<GitMove> {
   const beforeBranch = (await git(root, ['rev-parse', '--abbrev-ref', 'HEAD'])).stdout.trim();
   const beforeHash = (await git(root, ['rev-parse', 'HEAD'])).stdout.trim();
   const before = (await git(root, ['rev-parse', '--short', 'HEAD'])).stdout.trim();
@@ -30,6 +50,22 @@ export async function fastForwardToTarget(root: string, target = updateBranch())
     throw new AppError('GIT_UNREACHABLE', `git fetch origin ${target} fehlgeschlagen: ${fetch.stderr.trim().slice(0, 300)}`);
   }
   let switched = false;
+  if (opts.guard && beforeBranch !== target && beforeBranch !== 'HEAD') {
+    // Nie Arbeit verlieren: Commits, die auf keinem Remote liegen, blockieren den Wechsel immer
+    const unpushed = await commitLines(root, [beforeBranch, '--not', '--remotes']);
+    if (unpushed.length > 0) {
+      const shown = unpushed.slice(0, 5).map((l) => `„${l}“`).join(', ');
+      throw new AppError(
+        'GIT_CONFLICT',
+        `Wechsel von „${beforeBranch}“ auf „${target}“ gestoppt: ${unpushed.length} Commit(s) sind nur auf dieser Maschine und auf keinem Remote: ${shown}${unpushed.length > 5 ? ' …' : ''}. `
+          + 'Es wurde nichts verändert. Bitte zuerst pushen („Pushen“) und per Pull Request zusammenführen.',
+      );
+    }
+    if (!opts.allowSwitch) {
+      const missing = await commitLines(root, [beforeBranch, '--not', `origin/${target}`]);
+      if (missing.length > 0) throw new AppError('GIT_CONFLICT', switchMessage(beforeBranch, target, missing));
+    }
+  }
   if (beforeBranch !== target) {
     const co = await git(root, ['checkout', target]);
     if (co.code !== 0) {

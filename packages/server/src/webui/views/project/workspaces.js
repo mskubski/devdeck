@@ -6,6 +6,11 @@ import { ENV_HELP_HTML } from '../../lib/envHelp.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** Branch, den „Deploy“ für diesen Workspace holt (wie der Server: Deploy-Branch > Standard-Branch > main). */
+const deployTarget = (w, project) => w.deploy_branch || project.default_branch || 'main';
+/** Aktuell ausgecheckter Branch laut letzter Prüfung (Fallback: registrierter Branch). */
+const currentBranch = (w) => w.git_state?.branch || w.branch || '';
+
 /** Zahl aus Agent-Daten: nie ungeprüfte Werte in HTML einsetzen (Agents sind nicht voll vertrauenswürdig). */
 const num = (v) => (Number.isFinite(Number(v)) ? Math.max(0, Math.trunc(Number(v))) : 0);
 
@@ -147,6 +152,8 @@ function workspaceForm({ title, submitLabel, machines, initial = {} }) {
         <p class="text-sm muted" id="root-hint"></p>
         <label>Lokaler Pfad <input name="local_path" required value="${esc(initial.local_path ?? '')}" /></label>
         <label>Branch <input name="branch" value="${esc(initial.branch ?? '')}" placeholder="main" /></label>
+        ${initial.id ? `<label>Deploy-Branch (leer = Standard-Branch des Projekts) <input name="deploy_branch" value="${esc(initial.deploy_branch ?? '')}" placeholder="${esc(initial.default_branch || 'main')}" maxlength="200" /></label>
+        <p class="text-sm muted">„Deploy“ holt immer diesen Branch und wechselt dabei notfalls dorthin – unabhängig davon, auf welchem Branch die Maschine gerade steht.</p>` : ''}
         <label>Repository (optional – sonst das des Projekts) <input name="repo_remote" value="${esc(initial.repo_remote ?? '')}" placeholder="https://github.com/…" /></label>
         <p class="error" id="modal-error"></p>
         <div class="modal-actions">
@@ -190,7 +197,9 @@ export async function renderWorkspaces(el, project) {
     <tr>
       <td><span class="mono text-sm">${esc(w.local_path)}</span></td>
       <td class="muted text-sm">${esc(w.machine_id ? (machineName.get(w.machine_id) || w.machine_id) : '–')}</td>
-      <td class="muted text-sm">${esc(w.branch || '–')}</td>
+      <td class="muted text-sm">${esc(currentBranch(w) || '–')}${w.deploy_branch
+        ? `<br><span class="text-sm" title="Deploy holt diesen Branch">${icon('rocket', { size: 12 })} Deploy: ${esc(w.deploy_branch)}${currentBranch(w) && currentBranch(w) !== w.deploy_branch ? ' (wechselt beim Deploy)' : ''}</span>`
+        : ''}</td>
       <td><button class="btn ghost sm" data-status="${w.id}" title="${esc(STATUS_EXPLAIN[w.status] ?? '')} – Klick für Details">${badge(w.status, w.status)}</button></td>
       <td class="muted text-sm">${w.last_sync_at ? fmtDate(w.last_sync_at) : 'nie'}</td>
       <td class="actions">
@@ -200,13 +209,23 @@ export async function renderWorkspaces(el, project) {
           ${roleAtLeast(project.role, 'maintainer') ? `<button class="btn ${num(w.git_state?.ahead) > 0 ? '' : 'ghost'} sm" data-push="${esc(w.id)}" data-ahead="${num(w.git_state?.ahead)}" data-branch="${esc(w.git_state?.branch ?? w.branch ?? '')}" title="Lokale Commits nach GitHub pushen (normaler Push, nie Force)">${icon('upload', { size: 14 })}<span>Pushen${num(w.git_state?.ahead) > 0 ? ` (${num(w.git_state?.ahead)})` : ''}</span></button>` : ''}
           ${roleAtLeast(project.role, 'maintainer') ? `<button class="btn ghost sm" data-import="${w.id}">Importieren</button>` : ''}
           <button class="btn ghost sm" data-provision="${w.id}">Provision</button>
-          ${roleAtLeast(project.role, 'maintainer') ? `<button class="btn ghost sm" data-deploy="${w.id}" data-path="${esc(w.local_path)}" title="Neuesten Stand holen und die Dienste dieses Workspaces neu starten">Deploy</button>` : ''}
+          ${roleAtLeast(project.role, 'maintainer') ? `<button class="btn ghost sm" data-deploy="${w.id}" title="Stand des Deploy-Branches (${esc(deployTarget(w, project))}) holen und die Dienste dieses Workspaces neu starten">Deploy</button>` : ''}
           <button class="btn ghost sm" data-edit="${w.id}">Bearbeiten</button>
           ${roleAtLeast(project.role, 'maintainer') ? `<button class="btn ghost sm" data-delete="${w.id}" data-path="${esc(w.local_path)}">Entfernen</button>` : ''}` : ''}
       </td>
     </tr>`).join('');
 
+  // Workspaces auf unterschiedlichen Branches: Sync holt je Maschine nur den eigenen Branch – erklären, wie Code trotzdem ankommt
+  const branches = [...new Set(workspaces.map(currentBranch).filter(Boolean))];
+  const branchHint = branches.length > 1
+    ? `<div class="alert warn">${icon('git-branch', { size: 16 })}<span><strong>Unterschiedliche Branches:</strong> ${branches.map((b) => `<span class="mono">${esc(b)}</span>`).join(', ')}.
+       „Sync“ holt auf jeder Maschine nur den Stand ihres eigenen Branches. Damit Code vom PC auf dem Server landet: auf dem PC pushen, per Pull Request nach
+       <span class="mono">${esc(project.default_branch || 'main')}</span> mergen und auf dem Server <strong>Deploy</strong> klicken – Deploy holt den Deploy-Branch und wechselt notfalls dorthin.
+       Einen anderen Branch kann man im Deploy-Dialog einmalig wählen.</span></div>`
+    : '';
+
   el.innerHTML = `
+    ${branchHint}
     <div class="alert info">${icon('info')}<span>Sync/Provision werden als Kommando an den DevDeck Agent der zugeordneten Maschine zugestellt (Long-Poll). Die Maschine muss online sein.</span></div>
     <div class="card">
       <div class="card-head">
@@ -255,7 +274,7 @@ export async function renderWorkspaces(el, project) {
   for (const btn of $$('[data-edit]', el)) {
     btn.addEventListener('click', async () => {
       const w = workspaces.find((x) => x.id === btn.dataset.edit);
-      const res = await workspaceForm({ title: 'Workspace bearbeiten', submitLabel: 'Speichern', machines, initial: w });
+      const res = await workspaceForm({ title: 'Workspace bearbeiten', submitLabel: 'Speichern', machines, initial: { ...w, default_branch: project.default_branch } });
       if (!res) return;
       try {
         await patch(`/api/workspaces/${w.id}`, { ...res.data, machine_id: res.data.machine_id || undefined });
@@ -334,25 +353,38 @@ export async function renderWorkspaces(el, project) {
   }
   for (const btn of $$('[data-deploy]', el)) {
     btn.addEventListener('click', async () => {
-      const ok = await confirmModal({
-        title: 'Deploy',
-        message: `Holt den neuesten Stand von „${btn.dataset.path}“ (nur Fast-Forward) und startet die im Manifest (.devdeck/workspace.yaml, Block deploy) genannten Dienste neu. Sind sie danach nicht gesund, geht es automatisch auf den alten Stand zurück. Die Dienste sind kurz nicht erreichbar.`,
-        confirmLabel: 'Deploy starten',
-        danger: false,
-      });
-      if (!ok) return;
+      const w = workspaces.find((x) => x.id === btn.dataset.deploy);
+      const choice = await deployDialog(w, project, workspaces);
+      if (!choice) return;
       btn.disabled = true;
       try {
-        const { command_id } = await post(`/api/workspaces/${btn.dataset.deploy}/deploy`, { confirm: true });
-        toast('Deploy läuft … (siehe auch Tab „Sync-Log“)', 'info');
-        let result = null;
-        for (let i = 0; i < 150; i += 1) {
-          await sleep(2000);
-          const c = await get(`/api/workspaces/${btn.dataset.deploy}/commands/${command_id}`);
-          if (c.status === 'done') { result = c.result; break; }
-          if (c.status === 'failed' || c.status === 'expired') throw new Error(c.error || 'Deploy fehlgeschlagen');
+        const start = async (allowSwitch) => {
+          const { command_id } = await post(`/api/workspaces/${w.id}/deploy`, {
+            confirm: true, branch: choice.branch, remember: choice.remember, ...(allowSwitch ? { allow_switch: true } : {}),
+          });
+          toast(`Deploy von „${choice.branch}“ läuft … (siehe auch Tab „Sync-Log“)`, 'info');
+          for (let i = 0; i < 150; i += 1) {
+            await sleep(2000);
+            const c = await get(`/api/workspaces/${w.id}/commands/${command_id}`);
+            if (c.status === 'done') return c.result;
+            if (c.status === 'failed' || c.status === 'expired') throw new Error(c.error || 'Deploy fehlgeschlagen');
+          }
+          throw new Error('Deploy dauert ungewöhnlich lange – Ergebnis siehe Tab „Sync-Log“');
+        };
+        let result;
+        try {
+          result = await start(false);
+        } catch (err) {
+          // Wechsel würde Commits aus dem laufenden Stand entfernen (gepusht, aber nicht im Ziel-Branch): nur nach Bestätigung
+          if (!String(err.message).startsWith('Branch-Wechsel')) throw err;
+          const ok = await confirmModal({
+            title: 'Branch wechseln?',
+            message: `${err.message} Trotzdem auf „${choice.branch}“ wechseln und deployen?`,
+            confirmLabel: 'Trotzdem wechseln',
+          });
+          if (!ok) { btn.disabled = false; return; }
+          result = await start(true);
         }
-        if (!result) throw new Error('Deploy dauert ungewöhnlich lange – Ergebnis siehe Tab „Sync-Log“');
         const steps = (result.steps || []).map((s) => `<li>${esc(s.step)}: ${esc(s.status)}${s.detail ? ` – ${esc(s.detail)}` : ''}</li>`).join('');
         openModal(`
           <h2>Deploy erfolgreich</h2>
@@ -380,4 +412,50 @@ export async function renderWorkspaces(el, project) {
       } catch (err) { toast(err.message, 'error'); }
     });
   }
+}
+
+/** Deploy-Dialog: Ziel-Branch wählen (Vorauswahl: Deploy-Branch), optional als Deploy-Branch merken. */
+function deployDialog(w, project, workspaces) {
+  const target = deployTarget(w, project);
+  const current = currentBranch(w);
+  const known = [...new Set([target, project.default_branch || 'main', ...workspaces.map(currentBranch), ...workspaces.map((x) => x.deploy_branch)].filter(Boolean))];
+  return new Promise((resolve) => {
+    openModal(`
+      <h2>Deploy</h2>
+      <form id="deploy-form" class="stack">
+        <p class="text-sm">Holt den Stand des gewählten Branches nach <span class="mono">${esc(w.local_path)}</span> (nur Fast-Forward) und startet die im Manifest
+          (<span class="mono">.devdeck/workspace.yaml</span>, Block <span class="mono">deploy</span>) genannten Dienste neu. Sind sie danach nicht gesund, geht es automatisch auf den alten Stand zurück.</p>
+        <label>Branch
+          <input name="branch" list="deploy-branches" value="${esc(target)}" required maxlength="200" autocomplete="off" />
+          <datalist id="deploy-branches">${known.map((b) => `<option value="${esc(b)}"></option>`).join('')}</datalist>
+        </label>
+        <p class="text-sm muted" id="deploy-switch-hint"></p>
+        <label class="toggle" id="deploy-remember"><input type="checkbox" role="switch" name="remember"><span class="track"></span>Als Deploy-Branch für diesen Workspace merken</label>
+        <div class="modal-actions">
+          <button class="btn ghost" type="button" id="deploy-cancel">Abbrechen</button>
+          <button class="btn" type="submit">Deploy starten</button>
+        </div>
+      </form>`, (root) => {
+      const form = $('#deploy-form', root);
+      const hint = $('#deploy-switch-hint', root);
+      const remember = $('#deploy-remember', root);
+      const refresh = () => {
+        const b = form.elements.branch.value.trim();
+        hint.innerHTML = current && b && b !== current
+          ? `${icon('git-branch', { size: 14 })} Die Maschine steht auf <span class="mono">${esc(current)}</span> und wechselt auf <span class="mono">${esc(b)}</span>. Fehlen dort Commits von <span class="mono">${esc(current)}</span>, fragt DevDeck vorher nach; nicht gepushte Commits verhindern den Wechsel immer.`
+          : 'Die Dienste sind kurz nicht erreichbar.';
+        remember.hidden = !b || b === (w.deploy_branch || '');
+      };
+      form.elements.branch.addEventListener('input', refresh);
+      refresh();
+      $('#deploy-cancel', root).addEventListener('click', () => { closeModal(); resolve(null); });
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const branch = form.elements.branch.value.trim();
+        if (!branch) return;
+        closeModal();
+        resolve({ branch, remember: !remember.hidden && form.elements.remember.checked });
+      });
+    });
+  });
 }
