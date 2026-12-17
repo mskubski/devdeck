@@ -88,6 +88,44 @@ describe('Agent-Update: Git-Zielbranch (fast-forward auf origin/main)', () => {
     await expect(fastForwardToTarget(prod, 'main')).rejects.toMatchObject({ code: 'GIT_UNREACHABLE' });
   });
 
+  describe('Deploy-Schutz beim Branch-Wechsel', () => {
+    beforeEach(() => {
+      // Server steht auf einem eigenen, gepushten Feature-Branch mit Commits, die (noch) nicht in main sind
+      git(prod, 'checkout', '-b', 'feature/server');
+      commit(prod, 's.txt', 'Paket A');
+      git(prod, 'push', '-u', 'origin', 'feature/server');
+      commit(dev, 'a.txt', 'v2 vom PC');
+      git(dev, 'push', 'origin', 'main');
+    });
+
+    it('stoppt, wenn Commits des bisherigen Branches im Ziel fehlen – nichts wird verändert', async () => {
+      await expect(fastForwardToTarget(prod, 'main', { guard: true })).rejects.toThrowError(/^Branch-Wechsel .*Paket A/);
+      expect(git(prod, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feature/server');
+    });
+
+    it('wechselt nach ausdrücklicher Bestätigung (Commits bleiben auf dem Remote-Branch)', async () => {
+      const move = await fastForwardToTarget(prod, 'main', { guard: true, allowSwitch: true });
+      expect(move).toMatchObject({ beforeBranch: 'feature/server', switched: true });
+      expect(git(prod, 'log', '-1', '--format=%s')).toBe('v2 vom PC');
+      expect(git(prod, 'ls-remote', 'origin', 'feature/server')).toContain('feature/server');
+    });
+
+    it('wechselt nie, wenn Commits nur lokal sind – auch nicht mit Bestätigung', async () => {
+      commit(prod, 'n.txt', 'nicht gepusht');
+      await expect(fastForwardToTarget(prod, 'main', { guard: true, allowSwitch: true })).rejects.toThrowError(/nicht gepusht|auf keinem Remote/);
+      expect(git(prod, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('feature/server');
+    });
+
+    it('wechselt ohne Rückfrage, wenn der Feature-Branch schon in main gemergt ist', async () => {
+      git(dev, 'fetch', 'origin');
+      git(dev, 'merge', '--no-ff', 'origin/feature/server', '-m', 'merge server');
+      git(dev, 'push', 'origin', 'main');
+      const move = await fastForwardToTarget(prod, 'main', { guard: true });
+      expect(move.switched).toBe(true);
+      expect(git(prod, 'log', '-1', '--format=%s')).toBe('merge server');
+    });
+  });
+
   it('rollbackMove stellt Branch und Stand wieder her', async () => {
     git(prod, 'checkout', '-b', 'alt');
     const head = git(prod, 'rev-parse', 'HEAD');

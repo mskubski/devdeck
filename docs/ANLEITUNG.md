@@ -162,7 +162,12 @@ wird (nicht zwingend auf dem Server selbst). Pro Maschine braucht es einmalig:
    Dependencies, autorisierte Secrets/`.env`, Coding-Context).
 
 4. **Deploy** (Maintainer, Linux, Agent ab 0.8.0) für Software, die auf der Maschine produktiv läuft (z. B. helferle): holt per Fast-Forward den
-   neuesten Stand des Workspace-Branches, startet die im Manifest genannten systemd-Benutzerdienste neu und prüft, ob sie gesund sind; sonst
+   neuesten Stand des **Deploy-Branches** (je Workspace einstellbar unter „Bearbeiten“, sonst der Standard-Branch des Projekts) und wechselt notfalls
+   dorthin – egal, auf welchem Branch die Maschine gerade steht. Im Deploy-Dialog kann man einmalig einen anderen Branch wählen und ihn auf Wunsch
+   als Deploy-Branch merken. Ab Agent 0.19.6 schützt DevDeck dabei vor verlorener Arbeit: Commits, die nur auf der Maschine liegen, verhindern den
+   Wechsel; gepushte Commits, die im Ziel-Branch fehlen, nur nach Rückfrage („Trotzdem wechseln“). Typischer Ablauf mit zwei Rechnern auf verschiedenen
+   Branches: auf dem PC pushen → Pull Request nach `main` mergen → auf dem Server **Deploy**. „Sync“ holt dagegen nur den Stand des Branches, auf dem
+   die jeweilige Maschine steht. Deploy startet die im Manifest genannten systemd-Benutzerdienste neu und prüft, ob sie gesund sind; sonst
    automatische Rücknahme auf den alten Commit. Konfiguration im Repository, `.devdeck/workspace.yaml`:
 
    ```yaml

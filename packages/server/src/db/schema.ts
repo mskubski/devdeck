@@ -648,6 +648,10 @@ const MIGRATIONS: string[] = [
   CREATE INDEX idx_known_issues_project ON known_issues(project_id, status);
   CREATE INDEX idx_git_metadata_commit ON git_metadata(workspace_id, commit_sha);
   `,
+  // v27: Deploy-Branch je Workspace – Deploy holt diesen Branch (und wechselt dorthin), statt nur den gerade ausgecheckten zu aktualisieren
+  `
+  ALTER TABLE workspaces ADD COLUMN deploy_branch TEXT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

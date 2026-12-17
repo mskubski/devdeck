@@ -22,7 +22,7 @@ registerAction('workspace.deploy', async (ctx) => {
     ? ctx.payload.branch
     : null;
 
-  const outcome = await runDeploy(workspacePath, branch);
+  const outcome = await runDeploy(workspacePath, branch, undefined, { allowSwitch: ctx.payload.allow_switch === true });
 
   // Neuen Stand melden (wie nach einem Sync), damit Status und Commit in der Oberfläche stimmen
   if (workspaceId) {

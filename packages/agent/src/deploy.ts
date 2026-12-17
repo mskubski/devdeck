@@ -103,6 +103,7 @@ export async function runDeploy(
   root: string,
   branchHint: string | null,
   deps: DeployDeps = realDeps,
+  opts: { allowSwitch?: boolean } = {},
 ): Promise<DeployOutcome> {
   const steps: DeployStep[] = [];
   const fail = (message: string): never => {
@@ -119,11 +120,12 @@ export async function runDeploy(
   steps.push({ step: 'Arbeitskopie sauber', status: 'ok' });
 
   const target = branchHint && branchHint !== 'HEAD' ? branchHint : state.branch && state.branch !== 'HEAD' ? state.branch : 'main';
-  const move: GitMove = await fastForwardToTarget(root, target);
+  const move: GitMove = await fastForwardToTarget(root, target, { guard: true, allowSwitch: opts.allowSwitch === true });
   steps.push({
     step: 'Code holen',
     status: 'ok',
-    detail: move.before === move.after ? `${target} @ ${move.after} (unverändert)` : `${target}: ${move.before} → ${move.after}`,
+    detail: (move.switched ? `gewechselt von ${move.beforeBranch}; ` : '')
+      + (move.before === move.after ? `${target} @ ${move.after} (unverändert)` : `${target}: ${move.before} → ${move.after}`),
   });
 
   let restarted = false;

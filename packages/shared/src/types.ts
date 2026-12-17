@@ -375,6 +375,8 @@ export interface WorkspaceDto {
   local_path: string;
   repo_remote: string | null;
   branch: string | null;
+  /** Branch, den „Deploy“ holt (und auf den dabei gewechselt wird); null = Standard-Branch des Projekts */
+  deploy_branch?: string | null;
   status: WorkspaceStatus;
   last_git_commit: string | null;
   last_sync_at: string | null;
