@@ -83,7 +83,7 @@ describe('workspace.sync / workspace.provision (Agent)', () => {
     return bare;
   }
 
-  it('stoppt den Sync bei lokalen Änderungen (GIT_DIRTY) und ändert nichts', async () => {
+  it('stoppt den Sync, wenn lokale Änderungen eine Datei betreffen, die das Update ebenfalls ändert (GIT_DIRTY), und ändert nichts', async () => {
     const bare = makeOrigin();
     const seed = path.join(root, 'seed');
     gitSeed(seed, bare);
@@ -95,12 +95,16 @@ describe('workspace.sync / workspace.provision (Agent)', () => {
     writeManifest(wsPath);
 
     fs.writeFileSync(path.join(wsPath, 'app.txt'), 'lokal geändert\n');
+    // Upstream ändert dieselbe Datei
+    fs.writeFileSync(path.join(seed, 'app.txt'), 'v2\n');
+    execFileSync('git', ['commit', '-am', 'v2'], { cwd: seed });
+    execFileSync('git', ['push', 'origin', 'main'], { cwd: seed });
 
     const handler = getAction('workspace.sync')!;
     const { client, config } = contextFor();
     await expect(
       handler({ client, config, payload: { local_path: wsPath } }),
-    ).rejects.toMatchObject({ code: 'GIT_DIRTY' });
+    ).rejects.toMatchObject({ code: 'GIT_DIRTY', message: expect.stringContaining('app.txt') });
 
     expect(fs.readFileSync(path.join(wsPath, 'app.txt'), 'utf8')).toBe('lokal geändert\n');
     // Sync stoppte: Der lokale Manifest-Commit ist NICHT upstream gepusht worden
@@ -109,6 +113,39 @@ describe('workspace.sync / workspace.provision (Agent)', () => {
       .toString()
       .trim();
     expect(localHead).not.toBe(remoteHead);
+  });
+
+  it('synct trotz lokaler Änderungen, wenn das Update andere Dateien betrifft – die Änderungen bleiben erhalten', async () => {
+    const bare = makeOrigin();
+    const seed = path.join(root, 'seed');
+    gitSeed(seed, bare);
+    fs.writeFileSync(path.join(seed, '.devdeck', 'workspace.yaml'), manifest());
+    execFileSync('git', ['add', '-A'], { cwd: seed });
+    execFileSync('git', ['commit', '-m', 'manifest'], { cwd: seed });
+    execFileSync('git', ['push', 'origin', 'main'], { cwd: seed });
+
+    const wsPath = path.join(root, 'WebApp');
+    await clone(bare, wsPath);
+    fs.writeFileSync(path.join(wsPath, 'app.txt'), 'laufende Arbeit\n'); // geändert, nicht committet
+    fs.writeFileSync(path.join(wsPath, 'neu-lokal.txt'), 'unversioniert\n'); // neu, nicht versioniert
+
+    fs.writeFileSync(path.join(seed, 'feature.txt'), 'neu\n');
+    execFileSync('git', ['add', '.'], { cwd: seed });
+    execFileSync('git', ['commit', '-m', 'feature'], { cwd: seed });
+    execFileSync('git', ['push', 'origin', 'main'], { cwd: seed });
+
+    const handler = getAction('workspace.sync')!;
+    const { client, config } = contextFor();
+    const result = (await handler({ client, config, payload: { local_path: wsPath } })) as { local_changes_kept?: number };
+    expect(fs.readFileSync(path.join(wsPath, 'feature.txt'), 'utf8').trim()).toBe('neu');
+    expect(fs.readFileSync(path.join(wsPath, 'app.txt'), 'utf8').trim()).toBe('laufende Arbeit');
+    expect(fs.existsSync(path.join(wsPath, 'neu-lokal.txt'))).toBe(true);
+    expect(result.local_changes_kept).toBe(2);
+
+    // „Zusammenführen“ verlangt weiterhin einen sauberen Stand
+    await expect(
+      handler({ client, config, payload: { local_path: wsPath, strategy: 'merge' } }),
+    ).rejects.toMatchObject({ code: 'GIT_DIRTY' });
   });
 
   it('holt neue Upstream-Commits per Fast-Forward', async () => {

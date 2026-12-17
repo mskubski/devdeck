@@ -69,6 +69,10 @@ export function gitError(result: GitResult, operation: string): AppError {
   if (err.includes('not possible to fast-forward') || err.includes('divergent branches')) {
     return new AppError('GIT_CONFLICT', `Kein Fast-Forward möglich bei ${operation} – manuelle Lösung nötig`);
   }
+  if (err.includes('would be overwritten')) {
+    const files = `${result.stderr}`.split('\n').filter((l) => /^\s+\S/.test(l)).map((l) => l.trim()).slice(0, 10);
+    return new AppError('GIT_DIRTY', `STOP bei ${operation}: lokale Änderungen würden überschrieben${files.length ? ` (${files.join(', ')})` : ''}. Es wurde nichts verändert – diese Dateien committen oder zurücksetzen und erneut syncen.`);
+  }
   if (err.includes('not a git repository')) {
     return new AppError('GIT_UNREACHABLE', 'Verzeichnis ist kein Git-Repository');
   }
@@ -160,6 +164,25 @@ export async function clone(url: string, targetDir: string, branch?: string | nu
 }
 
 export type SyncStrategy = 'ff' | 'merge';
+
+/** Pfade aus `git status --porcelain` (Umbenennungen „alt -> neu“ zählen mit beiden Namen, Anführungszeichen entfernt). */
+export function dirtyPaths(files: string[]): string[] {
+  return files.flatMap((f) => f.split(' -> ')).map((f) => f.trim().replace(/^"(.*)"$/, '$1')).filter(Boolean);
+}
+
+/**
+ * Dateien, die ein Update vom Upstream ändern würde (seit der gemeinsamen Basis). Holt dafür den Remote-Stand.
+ * Ohne Upstream: leere Menge (es gibt nichts zu holen).
+ */
+export async function incomingChangedFiles(cwd: string): Promise<Set<string>> {
+  const upstream = await git(cwd, ['rev-parse', '--abbrev-ref', '@{u}']);
+  if (upstream.code !== 0) return new Set();
+  const fetchRes = await git(cwd, ['fetch', '--all', '--prune']);
+  if (fetchRes.code !== 0) throw gitError(fetchRes, 'fetch');
+  const diff = await git(cwd, ['diff', '--name-only', `HEAD...${upstream.stdout.trim()}`]);
+  if (diff.code !== 0) throw gitError(diff, 'diff');
+  return new Set(diff.stdout.split('\n').map((l) => l.trim()).filter(Boolean));
+}
 
 /** Fehlertext für abgewichene Branches; beginnt immer mit „Branch abgewichen“ (die Oberfläche bietet dann das Zusammenführen an). */
 export function divergedMessage(ahead: number, behind: number, localOnly: string[]): string {

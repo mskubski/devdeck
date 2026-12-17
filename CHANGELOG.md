@@ -2,6 +2,9 @@
 
 ## Unreleased - 2026-10-23
 
+### Changed
+- **Sync trotz laufender Arbeit** (Agent 0.19.7): Nicht committete Änderungen stoppen den Sync nur noch, wenn das Update dieselben Dateien ändern würde – die Meldung nennt dann genau diese Dateien. Sonst wird per Fast-Forward aktualisiert und die lokale Arbeit bleibt unangetastet (Git verweigert zusätzlich jedes Überschreiben). „Zusammenführen & syncen“ und Deploy verlangen weiterhin einen sauberen Stand.
+
 ### Added
 - **Deploy-Branch je Workspace** (Agent 0.19.6, Migration v27): „Deploy“ holt nicht mehr nur den Branch, auf dem die Maschine gerade steht, sondern den Deploy-Branch des Workspaces (Standard: Standard-Branch des Projekts, meist `main`) und wechselt notfalls dorthin. So landet Code vom PC auf dem Server, auch wenn beide auf unterschiedlichen Branches standen: auf dem PC pushen → per Pull Request mergen → auf dem Server **Deploy**. Im Deploy-Dialog lässt sich einmalig ein anderer Branch wählen (auf Wunsch als Deploy-Branch merken); einstellbar auch unter **Bearbeiten**.
   - **Schutz:** Ein Wechsel, der Commits aus dem laufenden Stand entfernen würde (gepusht, aber nicht im Ziel-Branch), läuft nur nach Rückfrage („Trotzdem wechseln“); Commits, die nur auf der Maschine liegen, verhindern den Wechsel immer.
