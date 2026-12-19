@@ -163,7 +163,16 @@ wird (nicht zwingend auf dem Server selbst). Pro Maschine braucht es einmalig:
 3. **Provision** richtet einen neuen/leeren Workspace komplett ein (Clone, Toolchain-Check,
    Dependencies, autorisierte Secrets/`.env`, Coding-Context).
 
-4. **Deploy** (Maintainer, Linux, Agent ab 0.8.0) für Software, die auf der Maschine produktiv läuft (z. B. helferle): holt per Fast-Forward den
+4. **Ausrollen** (Maintainer, Knopf neben „Workspace registrieren“) macht den ganzen Weg vom Entwicklungsrechner auf den Server in einem Schritt:
+   PC pusht den aktuellen Branch → DevDeck legt auf GitHub einen Pull Request in den Ziel-Branch an (der Deploy-Branch des Server-Workspaces, sonst der
+   Standard-Branch des Projekts; ein offener PR wird wiederverwendet) → mergt ihn normal (nie mit Admin-Rechten; bei Pflicht-Prüfungen wie CI wartet DevDeck
+   auf „grün“) → der Server holt den Stand und deployt (oder synct nur, wenn „Danach deployen“ aus ist). Der Fortschritt steht im Dialog; der Lauf geht auch
+   weiter, wenn man ihn schließt, und ist wiederholbar – schon erledigte Schritte werden übersprungen. Steht der PC schon auf dem Ziel-Branch, entfällt der
+   Pull Request. Nur **committete** Änderungen werden ausgerollt. Voraussetzung: ein GitHub-Konnektor im Projekt (Tab „Integrationen“) mit einem Token, das
+   „Pull requests“ und „Contents“ lesen und schreiben darf; Agent ab 0.19.2 auf dem PC.
+   Typische Abbrüche: *Merge-Konflikte* (auf dem PC den Ziel-Branch in den Branch mergen, committen, erneut ausrollen), *Token-Rechte* (Token ersetzen),
+   *Branch-Wechsel* (der Server steht auf einem anderen Branch mit eigenen Commits: erst per Pull Request zusammenführen oder im Deploy-Dialog „Trotzdem wechseln“).
+   **Deploy** (Maintainer, Linux, Agent ab 0.8.0) für Software, die auf der Maschine produktiv läuft (z. B. helferle): holt per Fast-Forward den
    neuesten Stand des **Deploy-Branches** (je Workspace einstellbar unter „Bearbeiten“, sonst der Standard-Branch des Projekts) und wechselt notfalls
    dorthin – egal, auf welchem Branch die Maschine gerade steht. Im Deploy-Dialog kann man einmalig einen anderen Branch wählen und ihn auf Wunsch
    als Deploy-Branch merken. Ab Agent 0.19.6 schützt DevDeck dabei vor verlorener Arbeit: Commits, die nur auf der Maschine liegen, verhindern den

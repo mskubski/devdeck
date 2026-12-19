@@ -393,6 +393,11 @@ npm run build</pre>
       health_url: http://localhost:5000/login
     - unit: helferle           # ohne health_url: is-active</pre>
         Projekte, die über GitHub/GitLab direkt auf Vercel laufen, brauchen kein Deploy hier – dort deployt der Push.</p>
+        <p><strong>Ausrollen</strong> (Maintainer, Knopf neben „Workspace registrieren“): Der ganze Weg vom PC auf den Server in einem Schritt –
+        PC pusht den Branch → DevDeck legt auf GitHub einen <em>Pull Request</em> in den Ziel-Branch an (Deploy-Branch des Server-Workspaces, sonst Standard-Branch; ein offener wird wiederverwendet)
+        → mergt ihn normal (wartet bei Pflicht-Prüfungen auf „grün“) → der Server holt den Stand und deployt. Der Fortschritt steht im Dialog, der Lauf geht auch bei geschlossenem Dialog weiter und ist wiederholbar.
+        Nur <em>committete</em> Änderungen werden ausgerollt. Voraussetzung: GitHub-Konnektor im Projekt (Tab „Integrationen“) mit Token „Pull requests“ + „Contents“ (Lesen und Schreiben).
+        Bei <em>Merge-Konflikten</em> auf dem PC den Ziel-Branch in den Branch mergen und erneut ausrollen.</p>
         <p><strong>Von jedem PC coden, dann auf dem Server ausrollen:</strong> Auf jedem registrierten PC den Workspace des Projekts anlegen und <em>Provision</em> ausführen (klont das Repository), dort arbeiten und nach <code>main</code> pushen (Pull Request mergen).
         DevDeck gleicht den Workspace-Status <strong>alle paar Minuten mit GitHub ab</strong> (<code>git fetch</code>, nur lesend): Hat der Server hinter dem neuen Push zurück, steht bei seinem Workspace die Warnung <em>„n neue Commits auf dem Remote – Deploy ausführen“</em>. Ein Klick auf <em>Deploy</em> beim Workspace auf dem Server holt den Stand und startet die Dienste neu – danach verschwindet die Warnung.
         Ist GitHub vom Rechner aus nicht erreichbar (Netz oder Zugangsdaten), warnt der Status mit <em>„Remote nicht erreichbar“</em>, statt einen alten Stand als aktuell auszugeben.</p>

@@ -230,7 +230,10 @@ export async function renderWorkspaces(el, project) {
     <div class="card">
       <div class="card-head">
         <h2>Workspaces</h2>
-        ${canManage ? '<button class="btn sm" id="btn-new-workspace">' + icon('plus') + 'Workspace registrieren</button>' : ''}
+        <div class="actions">
+          ${roleAtLeast(project.role, 'maintainer') && workspaces.length >= 2 ? `<button class="btn sm" id="btn-rollout" title="PC pushen → Pull Request → mergen → Server holt den Stand und deployt">${icon('rocket', { size: 14 })}Ausrollen</button>` : ''}
+          ${canManage ? '<button class="btn sm ghost" id="btn-new-workspace">' + icon('plus') + 'Workspace registrieren</button>' : ''}
+        </div>
       </div>
       <div class="table-wrap">
         <table>
@@ -239,6 +242,8 @@ export async function renderWorkspaces(el, project) {
         </table>
       </div>
     </div>`;
+
+  $('#btn-rollout', el)?.addEventListener('click', () => runRolloutFlow(project, workspaces, machines, () => renderWorkspaces(el, project)));
 
   $('#btn-new-workspace', el)?.addEventListener('click', async () => {
     const res = await workspaceForm({ title: 'Workspace registrieren', submitLabel: 'Registrieren', machines });
@@ -458,4 +463,101 @@ function deployDialog(w, project, workspaces) {
       });
     });
   });
+}
+
+const STEP_ICON = { pending: '○', running: '…', done: '✓', skipped: '–', failed: '✗' };
+
+/** „Ausrollen“: Dialog (Quelle, Ziel, Optionen) → Ablauf starten → Fortschritt anzeigen. */
+function runRolloutFlow(project, workspaces, machines, onDone) {
+  const machineName = new Map(machines.map((m) => [m.id, m]));
+  const label = (w) => `${machineName.get(w.machine_id)?.name || '?'} – ${w.local_path}${currentBranch(w) ? ` (${currentBranch(w)})` : ''}`;
+  const isLinux = (w) => machineName.get(w.machine_id)?.platform === 'linux';
+  const target = workspaces.find(isLinux) || workspaces[workspaces.length - 1];
+  const source = workspaces.find((w) => w.id !== target.id && !isLinux(w)) || workspaces.find((w) => w.id !== target.id);
+  const opts = (list, selected) => list.map((w) => `<option value="${esc(w.id)}" ${w.id === selected.id ? 'selected' : ''}>${esc(label(w))}</option>`).join('');
+  const base = deployTarget(target, project);
+  openModal(`
+    <h2>${icon('rocket', { size: 18 })} Ausrollen</h2>
+    <form id="rollout-form" class="stack">
+      <p class="text-sm">Bringt die Arbeit vom Entwicklungsrechner auf den Server – alles in einem Schritt:</p>
+      <ol class="text-sm">
+        <li>PC: aktuellen Branch nach GitHub pushen</li>
+        <li>GitHub: Pull Request in <span class="mono" id="ro-base">${esc(base)}</span> anlegen und mergen (wartet auf grüne Prüfungen)</li>
+        <li>Server: Stand holen und deployen</li>
+      </ol>
+      <label>Quelle (Entwicklungsrechner)
+        <select name="source">${opts(workspaces.filter((w) => w.id !== target.id), source)}</select>
+      </label>
+      <label>Ziel (Server)
+        <select name="target">${opts(workspaces, target)}</select>
+      </label>
+      <label>Titel des Pull Requests (optional) <input name="title" maxlength="200" placeholder="Ausrollen: <Branch>" /></label>
+      <label class="toggle"><input type="checkbox" role="switch" name="deploy" checked><span class="track"></span>Danach deployen (Dienste neu starten)</label>
+      <label class="toggle"><input type="checkbox" role="switch" name="wait" checked><span class="track"></span>Auf grüne Prüfungen (CI) warten</label>
+      <p class="text-sm muted">Nur committete Änderungen werden ausgerollt. Der Pull Request wird normal gemergt (nie mit Admin-Rechten). Der GitHub-Konnektor des Projekts braucht dafür ein Token mit „Pull requests“ und „Contents“ (Lesen und Schreiben).</p>
+      <p class="error" id="modal-error"></p>
+      <div class="modal-actions">
+        <button class="btn ghost" type="button" id="ro-cancel">Abbrechen</button>
+        <button class="btn" type="submit">Ausrollen starten</button>
+      </div>
+    </form>`, (root) => {
+    const form = $('#rollout-form', root);
+    const refreshSource = () => {
+      const t = form.elements.target.value;
+      const keep = form.elements.source.value;
+      form.elements.source.innerHTML = workspaces.filter((w) => w.id !== t).map((w) => `<option value="${esc(w.id)}" ${w.id === keep ? 'selected' : ''}>${esc(label(w))}</option>`).join('');
+      const tw = workspaces.find((w) => w.id === t);
+      $('#ro-base', root).textContent = deployTarget(tw, project);
+    };
+    form.elements.target.addEventListener('change', refreshSource);
+    $('#ro-cancel', root).addEventListener('click', closeModal);
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = form.querySelector('button[type=submit]');
+      btn.disabled = true;
+      try {
+        const run = await post(`/api/projects/${project.id}/rollouts`, {
+          confirm: true,
+          source_workspace_id: form.elements.source.value,
+          target_workspace_id: form.elements.target.value,
+          title: form.elements.title.value.trim() || undefined,
+          deploy: form.elements.deploy.checked,
+          wait_for_checks: form.elements.wait.checked,
+        });
+        showRolloutProgress(project, run, onDone);
+      } catch (err) { setModalError(root, err.message); btn.disabled = false; }
+    });
+  });
+}
+
+function showRolloutProgress(project, first, onDone) {
+  let run = first;
+  const draw = () => {
+    const steps = run.steps.map((st) => `
+      <li class="rollout-step ${esc(st.status)}">
+        <strong>${STEP_ICON[st.status] || ''} ${esc(st.label)}</strong>
+        ${st.detail ? `<div class="text-sm muted">${esc(st.detail)}</div>` : ''}
+      </li>`).join('');
+    const pr = run.pr_url && /^https:\/\//.test(run.pr_url) ? `<p class="text-sm">Pull Request: <a href="${esc(run.pr_url)}" target="_blank" rel="noopener noreferrer">#${esc(run.pr_number)}</a></p>` : '';
+    const head = run.status === 'running' ? 'Läuft …' : run.status === 'done' ? 'Fertig – der Server läuft mit dem neuen Stand' : 'Abgebrochen';
+    openModal(`
+      <h2>${icon('rocket', { size: 18 })} Ausrollen: ${esc(head)}</h2>
+      <p class="text-sm muted">${run.branch ? `Branch <span class="mono">${esc(run.branch)}</span> → <span class="mono">${esc(run.base_branch || '')}</span>` : `Ziel-Branch <span class="mono">${esc(run.base_branch || '')}</span>`}</p>
+      <ol class="rollout-steps">${steps}</ol>
+      ${pr}
+      ${run.status === 'failed' ? `<div class="alert danger"><span>${esc(run.error || 'Fehlgeschlagen')}</span></div><p class="text-sm muted">Bereits erledigte Schritte werden beim nächsten Ausrollen übersprungen (offener Pull Request wird wiederverwendet).</p>` : ''}
+      <div class="modal-actions"><button class="btn" id="ro-close" type="button">${run.status === 'running' ? 'Im Hintergrund weiterlaufen lassen' : 'Schließen'}</button></div>`, (root) => {
+      root.querySelector('#ro-close').addEventListener('click', () => { closeModal(); onDone(); });
+    });
+  };
+  draw();
+  const poll = async () => {
+    for (let i = 0; i < 600 && run.status === 'running'; i += 1) {
+      await sleep(2000);
+      if (!document.querySelector('#ro-close')) return; // Dialog wurde geschlossen: Lauf geht auf dem Server weiter
+      try { run = await get(`/api/projects/${project.id}/rollouts/${run.id}`); } catch { continue; }
+      draw();
+    }
+  };
+  poll();
 }

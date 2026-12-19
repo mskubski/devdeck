@@ -2,6 +2,9 @@
 
 ## Unreleased - 2026-10-23
 
+### Added
+- **„Ausrollen“ – ein Knopf vom PC auf den Server** (Migration v28): Im Tab „Workspaces“ neben „Workspace registrieren“ (Maintainer, mindestens zwei Workspaces). Er erledigt alles nacheinander: PC pusht den aktuellen Branch → GitHub-Pull-Request in den Ziel-Branch wird angelegt (ein offener wird wiederverwendet) und normal gemergt (nie mit Admin-Rechten; bei Pflicht-Prüfungen wartet DevDeck auf „grün“, hält veraltete Branches mit „update-branch“ aktuell) → der Server holt den Stand und deployt (oder synct nur). Der Fortschritt steht Schritt für Schritt im Dialog; der Lauf geht auch bei geschlossenem Dialog weiter und ist wiederholbar (erledigte Schritte werden übersprungen). Steht der PC schon auf dem Ziel-Branch, entfällt der Pull Request. Merge-Konflikte, fehlende Token-Rechte und ein abgelehnter Branch-Wechsel werden verständlich gemeldet. Voraussetzung: GitHub-Konnektor des Projekts mit Token „Pull requests“ und „Contents“ (Lesen und Schreiben). Läufe stehen im Audit-Log (`rollout.start`/`rollout.finish`).
+
 ### Changed
 - **Sync trotz laufender Arbeit** (Agent 0.19.7): Nicht committete Änderungen stoppen den Sync nur noch, wenn das Update dieselben Dateien ändern würde – die Meldung nennt dann genau diese Dateien. Sonst wird per Fast-Forward aktualisiert und die lokale Arbeit bleibt unangetastet (Git verweigert zusätzlich jedes Überschreiben). „Zusammenführen & syncen“ und Deploy verlangen weiterhin einen sauberen Stand.
 
