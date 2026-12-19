@@ -245,7 +245,15 @@ export function startRollout(ctx: AppContext, projectId: string, userId: string,
   const connector = db.get<{ config_json: string; secret_id: string | null }>(
     `SELECT config_json, secret_id FROM project_connectors WHERE project_id = ? AND type = 'github' ORDER BY created_at LIMIT 1`, projectId,
   );
-  if (!connector) throw new AppError('VALIDATION', 'Für Pull Requests braucht das Projekt einen GitHub-Konnektor (Tab „Integrationen“) mit Token.');
+  if (!connector) {
+    const name = db.get<{ name: string }>('SELECT name FROM projects WHERE id = ?', projectId)?.name ?? projectId;
+    const others = db.all<{ type: string; name: string }>('SELECT type, name FROM project_connectors WHERE project_id = ?', projectId);
+    throw new AppError(
+      'VALIDATION',
+      `Das Projekt „${name}“ hat keinen GitHub-Konnektor (vorhanden: ${others.length ? others.map((c) => `${c.name} [${c.type}]`).join(', ') : 'keiner'}). ` +
+        'Konnektor im Tab „Integrationen“ genau dieses Projekts anlegen – ein Konnektor eines anderen Projekts zählt nicht.',
+    );
+  }
   const secret = connector.secret_id ? db.get<{ vault_reference: string }>('SELECT vault_reference FROM secrets WHERE id = ?', connector.secret_id) : undefined;
   if (!secret || !ctx.vault.has(secret.vault_reference)) throw new AppError('SECRET_UNAVAILABLE', 'Der GitHub-Konnektor hat kein Token im Vault');
   const repo = (JSON.parse(connector.config_json) as { repo?: string }).repo;
