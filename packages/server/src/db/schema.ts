@@ -652,6 +652,27 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE workspaces ADD COLUMN deploy_branch TEXT;
   `,
+  // v28: „Ausrollen“ – ein Knopf: PC pushen → Pull Request → mergen → Server holt Stand und deployt (Verlauf je Lauf)
+  `
+  CREATE TABLE rollouts (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    source_workspace_id TEXT,
+    target_workspace_id TEXT,
+    branch TEXT,
+    base_branch TEXT,
+    pr_number INTEGER,
+    pr_url TEXT,
+    status TEXT NOT NULL DEFAULT 'running' CHECK (status IN ('running', 'done', 'failed')),
+    steps_json TEXT NOT NULL DEFAULT '[]',
+    error TEXT,
+    options_json TEXT,
+    created_by TEXT,
+    created_at TEXT NOT NULL,
+    finished_at TEXT
+  );
+  CREATE INDEX idx_rollouts_project ON rollouts(project_id, created_at);
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

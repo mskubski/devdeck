@@ -21,6 +21,7 @@ import { projectBackupRoutes } from './projectBackups.js';
 import { monitoringRoutes } from './monitoring.js';
 import { dashboardRoutes } from './dashboard.js';
 import { projectAppRoutes } from './projectApps.js';
+import { rolloutRoutes } from './rollouts.js';
 
 /** Alle authentifizierten DevDeck-API-Router unter /api montieren. */
 export function apiRoutes(ctx: AppContext): Router {
@@ -46,6 +47,7 @@ export function apiRoutes(ctx: AppContext): Router {
   router.use('/', monitoringRoutes(ctx));
   router.use('/', dashboardRoutes(ctx));
   router.use('/', projectAppRoutes(ctx));
+  router.use('/', rolloutRoutes(ctx));
   // Projekt-Backups vor den Admin-only-System-Backups mounten (deren Router verlangt Admin für alles dahinter)
   router.use('/', projectBackupRoutes(ctx));
   router.use('/', backupRoutes(ctx));
