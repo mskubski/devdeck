@@ -202,7 +202,8 @@ describe('Ausrollen (PC → Pull Request → Merge → Server-Deploy)', () => {
     srv.ctx.db.run(`DELETE FROM project_connectors`);
     const noGh = await start();
     expect(noGh.status).toBe(400);
-    expect(noGh.body.error.message).toContain('GitHub-Konnektor');
+    expect(noGh.body.error.message).toContain('Helferle');
+    expect(noGh.body.error.message).toContain('keinen GitHub-Konnektor');
   });
 
   it('lehnt ein zweites paralleles Ausrollen ab und kennzeichnet verwaiste Läufe als abgebrochen', async () => {
