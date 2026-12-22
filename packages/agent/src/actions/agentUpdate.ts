@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { AppError } from '@devdeck/shared';
 import { registerAction } from './index.js';
-import { git, gitStatus } from '../git.js';
-import { fastForwardToTarget, rollbackMove, updateBranch } from '../updateGit.js';
+import { git } from '../git.js';
+import { changedTrackedFiles, fastForwardToTarget, rollbackMove, updateBranch } from '../updateGit.js';
 import { log } from '../logger.js';
 import { planUpdate } from '../updatePlan.js';
 import { AGENT_VERSION } from '../config.js';
@@ -90,17 +90,17 @@ function scheduleRestart(): void {
  */
 registerAction('agent.update', async () => {
   const root = repoRoot();
-  let state = await gitStatus(root);
+  let changed = await changedTrackedFiles(root);
   // package-lock.json wird von npm gelegentlich umgeschrieben und ist nie von Hand geändert → zurücksetzen statt blockieren
-  if (state.dirty && state.files.every((f) => f.trim() === 'package-lock.json')) {
+  if (changed.length > 0 && changed.every((f) => f === 'package-lock.json')) {
     await git(root, ['checkout', '--', 'package-lock.json']);
-    state = await gitStatus(root);
+    changed = await changedTrackedFiles(root);
   }
-  if (state.dirty) {
+  if (changed.length > 0) {
     throw new AppError(
       'GIT_DIRTY',
-      `Agent-Installation (${root}) hat lokale Änderungen – Update gestoppt.`,
-      { files: state.files.slice(0, 20) },
+      `Agent-Installation (${root}) hat lokale Änderungen an versionierten Dateien – Update gestoppt: ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ' …' : ''}`,
+      { files: changed.slice(0, 20) },
     );
   }
   const move = await fastForwardToTarget(root);

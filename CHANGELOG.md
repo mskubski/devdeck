@@ -2,6 +2,9 @@
 
 ## Unreleased - 2026-10-23
 
+### Fixed
+- **Agent-Update trotz eigener Notizen im Ordner** (Agent 0.20.1): Unversionierte Dateien in der Agent-Installation stoppen das Update nicht mehr (wie beim Server-Update); Git überschreibt sie nie. Geänderte versionierte Dateien stoppen es weiterhin – die Meldung nennt sie jetzt.
+
 ### Added
 - **Befehle auf Maschinen ausführen** (Agent 0.20.0, Migration v29): Neuer Tab „Befehle“ auf der Maschinen-Detailseite (nur Admins) führt einen freien Befehl aus und zeigt Ausgabe, Exit-Code und Verlauf. Standardmäßig gesperrt: Die Freischaltung geht nur lokal auf der Maschine (`commands on`, optional befristet mit `--hours N`; `commands off` wirkt sofort), der Server kann sie nicht setzen. Jeder Lauf verlangt das eigene Passwort (Sperre nach Fehlversuchen) und steht im Audit-Log und im lokalen Agent-Log. Nie als root, ein Befehl gleichzeitig, Zeitlimit höchstens 30 Minuten, Umgebung ohne Zugangsdaten.
 

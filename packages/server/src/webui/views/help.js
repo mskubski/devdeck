@@ -320,7 +320,7 @@ npm run build</pre>
         <table><thead><tr><th>Knopf</th><th>Was passiert genau?</th><th>Voraussetzung</th></tr></thead><tbody>
           <tr><td><strong>Agent updaten</strong></td>
             <td>Beauftragt den Agenten, sich selbst zu aktualisieren: <code>git fetch</code> von <code>origin/main</code> (nur Fast-Forward, bei Bedarf Wechsel auf <code>main</code>),
-              bei Bedarf Abhängigkeiten installieren (<code>npm ci</code>) und Build, dann ein Probelauf des neuen Codes und zuletzt der Neustart des Agenten. Scheitert Build oder Probelauf (oder liegen lokale Änderungen vor),
+              bei Bedarf Abhängigkeiten installieren (<code>npm ci</code>) und Build, dann ein Probelauf des neuen Codes und zuletzt der Neustart des Agenten. Scheitert Build oder Probelauf (oder sind versionierte Dateien im Agent-Ordner geändert),
               wird alles zurückgerollt und der alte Agent läuft weiter. Der Agent ist während des Neustarts kurz offline. Andere Maschinen und der Server bleiben unberührt –
               den Server aktualisierst du unter <em>System</em>.</td>
             <td>Maschine online, Agent mit Selbst-Update (sonst erscheint „Update-Anleitung“ für die einmalige manuelle Aktualisierung)</td></tr>
