@@ -1,5 +1,5 @@
 import { get, post, put, del } from '../../lib/api.js';
-import { $, $$, esc, badge, fmtDate, toast, formModal, confirmModal, setModalError, closeModal } from '../../lib/ui.js';
+import { $, $$, esc, badge, fmtDate, toast, formModal, confirmModal, closeModal } from '../../lib/ui.js';
 import { roleAtLeast } from '../../lib/roles.js';
 import { icon } from '../../lib/icons.js';
 
@@ -44,7 +44,7 @@ export async function renderConnectors(el, project) {
   const refresh = () => renderConnectors(el, project);
   $('#btn-new', el)?.addEventListener('click', async () => {
     const t = types[0];
-    const res = await formModal({
+    await formModal({
       title: 'Konnektor hinzufügen', submitLabel: 'Anlegen',
       bodyHtml: `
         <label>Typ <select name="type">${types.map((x) => `<option value="${esc(x.type)}">${esc(x.label)}</option>`).join('')}</select></label>
@@ -54,14 +54,13 @@ export async function renderConnectors(el, project) {
           <select name="secret_id" required>${secrets.map((s) => `<option value="${esc(s.id)}">${esc(s.name)} (${esc(s.environment)})</option>`).join('')}</select>
         </label>
         ${secrets.length ? '' : '<p class="error">Zuerst ein Secret mit dem Token anlegen (Tab Secrets).</p>'}`,
+      onSubmit: async (res) => {
+        const config = {};
+        for (const [k, v] of Object.entries(res.data)) if (k.startsWith('cfg_')) config[k.slice(4)] = v;
+        await post(`/api/projects/${project.id}/connectors`, { type: res.data.type, name: res.data.name, secret_id: res.data.secret_id, config });
+        closeModal(); toast('Konnektor angelegt', 'success'); refresh();
+      },
     });
-    if (!res) return;
-    const config = {};
-    for (const [k, v] of Object.entries(res.data)) if (k.startsWith('cfg_')) config[k.slice(4)] = v;
-    try {
-      await post(`/api/projects/${project.id}/connectors`, { type: res.data.type, name: res.data.name, secret_id: res.data.secret_id, config });
-      closeModal(); toast('Konnektor angelegt', 'success'); refresh();
-    } catch (err) { setModalError(res.root, err.message); }
   });
   for (const btn of $$('[data-check]', el)) {
     btn.addEventListener('click', async () => {

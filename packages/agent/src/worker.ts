@@ -2,7 +2,15 @@ import { isAgentAction, type AgentCommandPayload } from '@devdeck/shared';
 import type { AgentConfig } from './config.js';
 import { ServerClient } from './client.js';
 import { getAction } from './actions/index.js';
+import { isRestarting, trackJob } from './jobs.js';
 import { log } from './logger.js';
+
+/** Große Kopien (Backup-Replikation) und freie Befehle laufen nebenher, damit Status-Prüfungen und andere Aufträge nicht stundenlang warten. */
+const PARALLEL_ACTIONS: Record<string, string> = {
+  'backup.export': 'eine Backup-Kopie',
+  'backup.import': 'eine Backup-Kopie',
+  'command.run': 'ein Befehl',
+};
 
 type ResultPayload = Parameters<ServerClient['sendResult']>[1];
 
@@ -79,15 +87,22 @@ export function startWorker(config: AgentConfig, options: { pollSeconds?: number
 
   const loop = async (): Promise<void> => {
     while (!stopped) {
+      if (isRestarting()) return; // Update fertig, Neustart steht bevor: neue Aufträge holt der neue Prozess
       try {
         const commands = await client.pollCommands(pollSeconds);
         for (const command of commands) {
           if (stopped) break;
-          // Große Kopien (Backup-Replikation) und freie Befehle laufen nebenher, damit Status-Prüfungen und andere Aufträge nicht stundenlang warten
+          if (isRestarting()) {
+            // Mit dem Update zusammen abgeholt: klar ablehnen, statt den Auftrag beim Neustart mittendrin abzubrechen
+            void sendResultSafely(client, command.id, { status: 'failed', error: { code: 'CONFLICT', message: 'Der Agent startet nach einem Update neu – bitte gleich noch einmal versuchen' } });
+            continue;
+          }
+          const label = PARALLEL_ACTIONS[command.action];
+          const done = label ? trackJob(label) : null;
           const run = execute(command).catch((err) => {
             log.error(`Befehl ${command.id} unerwartet abgebrochen: ${err instanceof Error ? err.message : String(err)}`);
           });
-          if (command.action === 'backup.export' || command.action === 'backup.import' || command.action === 'command.run') void run;
+          if (done) void run.finally(done);
           else await run;
         }
       } catch (err) {

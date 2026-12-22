@@ -3,6 +3,11 @@
 ## Unreleased - 2026-10-23
 
 ### Fixed
+- **Formulare nach einem Fehler weiter benutzbar**: Lehnt der Server eine Eingabe ab, bleibt der Dialog offen, die Meldung steht im Formular, und „Speichern“ funktioniert nach der Korrektur wieder (bisher tat der Knopf nichts mehr). Während des Speicherns ist er gesperrt, damit nichts doppelt angelegt wird.
+- **Seiten springen nicht mehr zurück**: Eine noch ladende oder sich auffrischende Seite (Backups, Monitoring, Dashboard, Maschinen) kann die inzwischen geöffnete nicht mehr überschreiben; je Seite läuft höchstens ein Timer.
+- **Abgelaufene Anmeldung**: DevDeck wechselt selbst zur Anmeldung und danach zurück auf dieselbe Seite. Ein abgelaufenes GitHub-Token zählt nicht als abgelaufene Anmeldung.
+- **Agent-Update bricht nichts mehr ab** (Agent 0.20.2): Es wartet bis zu 35 Minuten auf laufende Backups, Restores, Backup-Kopien und Befehle und nimmt solange nichts Neues an. Dauert es länger, wird das Update mit Begründung nicht gestartet. Das erste Update auf 0.20.2 führt noch der alte Agent aus, er wartet noch nicht.
+- **Replikate im selben Ordner**: Die gespiegelte Aufbewahrung löscht nur noch eigene Backups – nie die eines anderen Jobs oder die System-Backups. Neue Jobs und Repliken brauchen einen eigenen Ordner; vorgeschlagen werden nur freie Ordner und keine im Benutzer-Ordner eines anderen.
 - **Agent-Update trotz eigener Notizen im Ordner** (Agent 0.20.1): Unversionierte Dateien in der Agent-Installation stoppen das Update nicht mehr (wie beim Server-Update); Git überschreibt sie nie. Geänderte versionierte Dateien stoppen es weiterhin – die Meldung nennt sie jetzt.
 
 ### Added

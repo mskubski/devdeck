@@ -1,5 +1,5 @@
 import { get, post, patch, del } from '../../lib/api.js';
-import { $, $$, esc, fmtDate, timeAgo, toast, formModal, confirmModal, setModalError, closeModal } from '../../lib/ui.js';
+import { $, $$, esc, fmtDate, timeAgo, toast, formModal, confirmModal, closeModal } from '../../lib/ui.js';
 import { roleAtLeast } from '../../lib/roles.js';
 import { icon } from '../../lib/icons.js';
 
@@ -133,52 +133,53 @@ export async function renderApps(el, project) {
   });
 
   $('#btn-import', el)?.addEventListener('click', async () => {
-    const res = await formModal({
+    await formModal({
       title: 'Apps aus JSON importieren', submitLabel: 'Importieren',
       bodyHtml: `<p class="muted text-sm">Fügt Apps samt Versionen ein. Format: <code>{"apps":[{"platform":"android","name":"…","bundle_id":"…","store_url":"…","releases":[{"version":"1.0.0","build_number":"10","channel":"production","status":"released","released_at":"2026-01-31","build_location":"…","notes":"…"}]}]}</code>. Vorhandene Apps (gleiche Plattform und Bundle-ID) werden ergänzt, nicht doppelt angelegt.</p>
         <label>JSON <textarea name="json" rows="12" required spellcheck="false" class="mono"></textarea></label>`,
+      onSubmit: async (res) => {
+        let data;
+        try { data = JSON.parse(res.data.json); } catch { throw new Error('Das ist kein gültiges JSON'); }
+        if (!Array.isArray(data?.apps)) throw new Error('Erwartet wird {"apps":[…]}');
+        let nApps = 0; let nRel = 0;
+        for (const a of data.apps) {
+          let app = apps.find((x) => x.platform === a.platform && x.bundle_id === a.bundle_id);
+          if (!app) {
+            app = { ...await post(`/api/projects/${project.id}/apps`, { platform: a.platform, name: a.name, bundle_id: a.bundle_id, store_url: a.store_url || null }), releases: [] };
+            apps.push(app);
+            nApps += 1;
+          }
+          const have = new Set((app.releases ?? []).map((r) => `${r.version}|${r.build_number ?? ''}|${r.channel}`));
+          for (const r of a.releases ?? []) {
+            const key = `${r.version}|${r.build_number ?? ''}|${r.channel ?? 'production'}`;
+            if (have.has(key)) continue;
+            await post(`/api/projects/${project.id}/apps/${app.id}/releases`, r);
+            // merken, damit ein erneuter Versuch nach einem Fehler nichts doppelt anlegt
+            app.releases = [...(app.releases ?? []), { ...r, channel: r.channel ?? 'production' }];
+            have.add(key); nRel += 1;
+          }
+        }
+        closeModal(); toast(`${nApps} App(s) und ${nRel} Version(en) importiert`, 'success'); refresh();
+      },
     });
-    if (!res) return;
-    let data;
-    try { data = JSON.parse(res.data.json); } catch { setModalError(res.root, 'Das ist kein gültiges JSON'); return; }
-    if (!Array.isArray(data?.apps)) { setModalError(res.root, 'Erwartet wird {"apps":[…]}'); return; }
-    try {
-      let nApps = 0; let nRel = 0;
-      for (const a of data.apps) {
-        let app = apps.find((x) => x.platform === a.platform && x.bundle_id === a.bundle_id);
-        if (!app) {
-          app = await post(`/api/projects/${project.id}/apps`, { platform: a.platform, name: a.name, bundle_id: a.bundle_id, store_url: a.store_url || null });
-          apps.push({ ...app, releases: [] });
-          nApps += 1;
-        }
-        const have = new Set((apps.find((x) => x.id === app.id)?.releases ?? []).map((r) => `${r.version}|${r.build_number ?? ''}|${r.channel}`));
-        for (const r of a.releases ?? []) {
-          const key = `${r.version}|${r.build_number ?? ''}|${r.channel ?? 'production'}`;
-          if (have.has(key)) continue;
-          await post(`/api/projects/${project.id}/apps/${app.id}/releases`, r);
-          have.add(key); nRel += 1;
-        }
-      }
-      closeModal(); toast(`${nApps} App(s) und ${nRel} Version(en) importiert`, 'success'); refresh();
-    } catch (err) { setModalError(res.root, err.message); }
   });
   $('#btn-new-app', el)?.addEventListener('click', async () => {
-    const res = await formModal({ title: 'App hinzufügen', submitLabel: 'Anlegen', bodyHtml: appForm(null) });
-    if (!res) return;
-    try {
-      await post(`/api/projects/${project.id}/apps`, appPayload(res.data, true));
-      closeModal(); toast('App angelegt', 'success'); refresh();
-    } catch (err) { setModalError(res.root, err.message); }
+    await formModal({ title: 'App hinzufügen', submitLabel: 'Anlegen', bodyHtml: appForm(null),
+      onSubmit: async (res) => {
+        await post(`/api/projects/${project.id}/apps`, appPayload(res.data, true));
+        closeModal(); toast('App angelegt', 'success'); refresh();
+      },
+    });
   });
   for (const btn of $$('[data-edit-app]', el)) {
     btn.addEventListener('click', async () => {
       const app = appById(btn.dataset.editApp);
-      const res = await formModal({ title: 'App bearbeiten', submitLabel: 'Speichern', bodyHtml: appForm(app) });
-      if (!res) return;
-      try {
-        await patch(`/api/projects/${project.id}/apps/${app.id}`, appPayload(res.data, false));
-        closeModal(); toast('App gespeichert', 'success'); refresh();
-      } catch (err) { setModalError(res.root, err.message); }
+      await formModal({ title: 'App bearbeiten', submitLabel: 'Speichern', bodyHtml: appForm(app),
+        onSubmit: async (res) => {
+          await patch(`/api/projects/${project.id}/apps/${app.id}`, appPayload(res.data, false));
+          closeModal(); toast('App gespeichert', 'success'); refresh();
+        },
+      });
     });
   }
   for (const btn of $$('[data-del-app]', el)) {
@@ -200,24 +201,24 @@ export async function renderApps(el, project) {
   }
   for (const btn of $$('[data-new-release]', el)) {
     btn.addEventListener('click', async () => {
-      const res = await formModal({ title: 'Version hinzufügen', submitLabel: 'Anlegen', bodyHtml: releaseForm(null) });
-      if (!res) return;
-      try {
-        await post(`/api/projects/${project.id}/apps/${btn.dataset.newRelease}/releases`, releasePayload(res.data));
-        closeModal(); toast('Version angelegt', 'success'); refresh();
-      } catch (err) { setModalError(res.root, err.message); }
+      await formModal({ title: 'Version hinzufügen', submitLabel: 'Anlegen', bodyHtml: releaseForm(null),
+        onSubmit: async (res) => {
+          await post(`/api/projects/${project.id}/apps/${btn.dataset.newRelease}/releases`, releasePayload(res.data));
+          closeModal(); toast('Version angelegt', 'success'); refresh();
+        },
+      });
     });
   }
   for (const btn of $$('[data-edit-release]', el)) {
     btn.addEventListener('click', async () => {
       const app = appById(btn.dataset.app);
       const rel = app.releases.find((r) => r.id === btn.dataset.editRelease);
-      const res = await formModal({ title: `Version ${rel.version} bearbeiten`, submitLabel: 'Speichern', bodyHtml: releaseForm(rel) });
-      if (!res) return;
-      try {
-        await patch(`/api/projects/${project.id}/apps/${app.id}/releases/${rel.id}`, releasePayload(res.data));
-        closeModal(); toast('Version gespeichert', 'success'); refresh();
-      } catch (err) { setModalError(res.root, err.message); }
+      await formModal({ title: `Version ${rel.version} bearbeiten`, submitLabel: 'Speichern', bodyHtml: releaseForm(rel),
+        onSubmit: async (res) => {
+          await patch(`/api/projects/${project.id}/apps/${app.id}/releases/${rel.id}`, releasePayload(res.data));
+          closeModal(); toast('Version gespeichert', 'success'); refresh();
+        },
+      });
     });
   }
   for (const btn of $$('[data-del-release]', el)) {

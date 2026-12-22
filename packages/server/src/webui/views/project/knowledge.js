@@ -1,5 +1,5 @@
 import { get, post, patch } from '../../lib/api.js';
-import { $, $$, esc, badge, fmtDate, toast, formModal, setModalError, closeModal } from '../../lib/ui.js';
+import { $, $$, esc, badge, fmtDate, toast, formModal, closeModal } from '../../lib/ui.js';
 import { roleAtLeast } from '../../lib/roles.js';
 import { icon } from '../../lib/icons.js';
 
@@ -37,16 +37,16 @@ export async function renderDecisions(el, project) {
     </div>`;
   const refresh = () => renderDecisions(el, project);
   $('#btn-new', el)?.addEventListener('click', async () => {
-    const res = await formModal({
+    await formModal({
       title: 'Neue Entscheidung', submitLabel: 'Anlegen',
       bodyHtml: `<label>Titel <input name="title" required /></label>
         <label>Begründung <textarea name="rationale" rows="3"></textarea></label>
         <label>Kontext <textarea name="context" rows="2"></textarea></label>
         <label>Verworfene Alternative <input name="alternative" /></label>`,
+      onSubmit: async (res) => {
+        await post(`/api/projects/${project.id}/decisions`, res.data); closeModal(); toast('Entscheidung angelegt', 'success'); refresh();
+      },
     });
-    if (!res) return;
-    try { await post(`/api/projects/${project.id}/decisions`, res.data); closeModal(); toast('Entscheidung angelegt', 'success'); refresh(); }
-    catch (err) { setModalError(res.root, err.message); }
   });
   for (const btn of $$('[data-set]', el)) {
     btn.addEventListener('click', async () => {
@@ -76,15 +76,15 @@ export async function renderChangelog(el, project) {
       </table></div>
     </div>`;
   $('#btn-new', el)?.addEventListener('click', async () => {
-    const res = await formModal({
+    await formModal({
       title: 'Changelog-Eintrag', submitLabel: 'Hinzufügen',
       bodyHtml: `<label>Zusammenfassung <input name="summary" required /></label>
         <label>Version (optional) <input name="version" placeholder="1.2.0" /></label>
         <label>Details <textarea name="body" rows="3"></textarea></label>`,
+      onSubmit: async (res) => {
+        await post(`/api/projects/${project.id}/changelog`, res.data); closeModal(); toast('Eintrag hinzugefügt', 'success'); renderChangelog(el, project);
+      },
     });
-    if (!res) return;
-    try { await post(`/api/projects/${project.id}/changelog`, res.data); closeModal(); toast('Eintrag hinzugefügt', 'success'); renderChangelog(el, project); }
-    catch (err) { setModalError(res.root, err.message); }
   });
 }
 
@@ -110,16 +110,16 @@ export async function renderKnownIssues(el, project) {
     </div>`;
   const refresh = () => renderKnownIssues(el, project);
   $('#btn-new', el)?.addEventListener('click', async () => {
-    const res = await formModal({
+    await formModal({
       title: 'Neues bekanntes Problem', submitLabel: 'Anlegen',
       bodyHtml: `<label>Titel <input name="title" required /></label>
         <label>Beschreibung <textarea name="description" rows="3"></textarea></label>
         <label>Schwere <select name="severity"><option value="low">niedrig</option>
           <option value="medium" selected>mittel</option><option value="high">hoch</option></select></label>`,
+      onSubmit: async (res) => {
+        await post(`/api/projects/${project.id}/known-issues`, res.data); closeModal(); toast('Problem erfasst', 'success'); refresh();
+      },
     });
-    if (!res) return;
-    try { await post(`/api/projects/${project.id}/known-issues`, res.data); closeModal(); toast('Problem erfasst', 'success'); refresh(); }
-    catch (err) { setModalError(res.root, err.message); }
   });
   for (const btn of $$('[data-toggle]', el)) {
     btn.addEventListener('click', async () => {

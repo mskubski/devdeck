@@ -1,6 +1,6 @@
 import { projectDeleteModal } from '../lib/projectDelete.js';
 import { get, patch } from '../lib/api.js';
-import { $, esc, badge, formModal, setModalError, toast, closeModal } from '../lib/ui.js';
+import { $, esc, badge, formModal, toast, closeModal } from '../lib/ui.js';
 import { roleAtLeast } from '../lib/roles.js';
 import { icon } from '../lib/icons.js';
 import { renderOverview } from './project/overview.js';
@@ -92,7 +92,7 @@ export async function renderProjectDetail(el, idAndQuery, setBreadcrumb) {
   $('#btn-delete-project', el)?.addEventListener('click', () => projectDeleteModal(project, () => { location.hash = '#/projects'; }));
 
   $('#btn-edit-project', el)?.addEventListener('click', async () => {
-    const res = await formModal({
+    await formModal({
       title: 'Projekt bearbeiten',
       submitLabel: 'Speichern',
       bodyHtml: `
@@ -103,15 +103,12 @@ export async function renderProjectDetail(el, idAndQuery, setBreadcrumb) {
         </label>
         <label>Git-Remote <input name="repo_remote" value="${esc(project.repo_remote || '')}" maxlength="500" placeholder="https://github.com/..." /></label>
         <label>Standard-Branch <input name="default_branch" value="${esc(project.default_branch || 'main')}" maxlength="100" /></label>`,
+      onSubmit: async (res) => {
+        await patch(`/api/projects/${id}`, res.data);
+        closeModal();
+        toast('Projekt aktualisiert', 'success');
+        renderProjectDetail(el, idAndQuery, setBreadcrumb);
+      },
     });
-    if (!res) return;
-    try {
-      await patch(`/api/projects/${id}`, res.data);
-      closeModal();
-      toast('Projekt aktualisiert', 'success');
-      renderProjectDetail(el, idAndQuery, setBreadcrumb);
-    } catch (err) {
-      setModalError(res.root, err.message);
-    }
   });
 }

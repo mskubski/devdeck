@@ -1,6 +1,6 @@
 /* DevDeck Web UI – Einstiegspunkt: Auth, Routing, Shell (Entscheidung A8: Vanilla JS, ES-Module). */
 import { api, get, state } from './lib/api.js';
-import { $, esc, toast } from './lib/ui.js';
+import { $, closeModal, esc } from './lib/ui.js';
 import { icon } from './lib/icons.js';
 import { renderDashboard } from './views/dashboard.js';
 import { renderProjects } from './views/projects.js';
@@ -148,7 +148,10 @@ async function route() {
   renderNav();
   const hash = (location.hash || '#/dashboard').replace(/^#\//, '');
   const [path, query] = hash.split('?');
-  const content = $('#content');
+  // Jede Navigation bekommt einen eigenen Behälter: Eine noch ladende oder sich auffrischende alte Seite kann die neue nicht überschreiben
+  const content = document.createElement('div');
+  $('#content').replaceChildren(content);
+  const crumb = (...args) => { if (content.isConnected) setBreadcrumb(...args); };
   setBreadcrumb(NAV.find((n) => n.match(`#/${path}`))?.label ?? 'DevDeck');
   content.innerHTML = '<div class="stack"><div class="skeleton" style="width:40%"></div><div class="skeleton" style="width:90%"></div><div class="skeleton" style="width:70%"></div></div>';
   try {
@@ -157,9 +160,9 @@ async function route() {
     } else if (path === 'projects') {
       await renderProjects(content);
     } else if (path.startsWith('projects/')) {
-      await renderProjectDetail(content, path.slice('projects/'.length) + (query ? `?${query}` : ''), setBreadcrumb);
+      await renderProjectDetail(content, path.slice('projects/'.length) + (query ? `?${query}` : ''), crumb);
     } else if (path.startsWith('machines/')) {
-      await renderMachineDetail(content, path.slice('machines/'.length) + (query ? `?${query}` : ''), setBreadcrumb);
+      await renderMachineDetail(content, path.slice('machines/'.length) + (query ? `?${query}` : ''), crumb);
     } else if (path.startsWith('machines')) {
       await renderMachines(content);
     } else if (path.startsWith('users')) {
@@ -193,10 +196,13 @@ $('#loginform').addEventListener('submit', async (e) => {
     state.user = user;
     const me = await api('/api/auth/me');
     state.memberships = me.memberships;
+    e.target.reset(); // Passwort nicht im Formular stehen lassen
     showApp();
-    location.hash = '#/dashboard';
-    renderNav();
-    route();
+    void refreshSecurityAlert();
+    const stay = resumeAfterLogin;
+    resumeAfterLogin = false;
+    if (stay || (location.hash || '#/dashboard') === '#/dashboard') route();
+    else location.hash = '#/dashboard'; // löst route() aus
   } catch (err) {
     $('#loginerror').textContent = err.message;
   }
@@ -204,8 +210,23 @@ $('#loginform').addEventListener('submit', async (e) => {
 
 $('#logout').addEventListener('click', async () => {
   await api('/api/auth/logout', { method: 'POST' }).catch(() => {});
+  leaveApp();
+});
+
+/** Abgemeldet: Dialog, Seite und Hinweise entfernen, damit nichts davon hinter der Anmeldung stehen bleibt. */
+function leaveApp(msg = '') {
   state.user = null;
-  showLogin();
+  closeModal();
+  $('#content').replaceChildren();
+  $('#sec-alert')?.classList.add('hidden');
+  document.dispatchEvent(new CustomEvent('devdeck:logged-out'));
+  showLogin(msg);
+}
+
+let resumeAfterLogin = false;
+document.addEventListener('devdeck:session-expired', () => {
+  resumeAfterLogin = true; // nach der Anmeldung auf derselben Seite weiter
+  leaveApp('Deine Anmeldung ist abgelaufen. Bitte melde dich erneut an.');
 });
 
 $('#theme-toggle').addEventListener('click', () => {

@@ -1,6 +1,6 @@
 import { get, post, put, del } from '../lib/api.js';
 import { replicaModal, replicaStatusHtml } from '../lib/replica.js';
-import { $, $$, esc, badge, fmtDate, toast, confirmModal } from '../lib/ui.js';
+import { $, $$, esc, badge, fmtDate, toast, confirmModal, refreshLater } from '../lib/ui.js';
 import { icon } from '../lib/icons.js';
 
 function fmtBytes(n) {
@@ -133,7 +133,7 @@ export async function renderBackups(el) {
   }));
   // Solange eine Kopie läuft, die Ansicht alle paar Sekunden erneuern (nur solange sie offen ist und kein Dialog)
   if (overview.system.replica?.busy || overview.jobs.some((j) => j.replica?.busy)) {
-    setTimeout(() => { if (el.isConnected && !document.querySelector('.modal')) renderBackups(el); }, 5000);
+    refreshLater(el, () => renderBackups(el), 5000);
   }
 
   $('#btn-backup', el).addEventListener('click', async (e) => {

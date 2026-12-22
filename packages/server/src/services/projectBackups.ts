@@ -19,6 +19,7 @@ import type { AppContext } from '../context.js';
 import type { MachineRecord } from '../auth/middleware.js';
 import { audit } from './audit.js';
 import { enqueueCommand } from './provisioning.js';
+import { assertFolderFree, folderKey } from './backupFolders.js';
 import { assertMachineBindable, assertSafeBackupDir, assertSourcePathsAllowed } from './machineBinding.js';
 import { getReplica, replicaDto, requestReplicaSync } from './backupReplicas.js';
 
@@ -148,6 +149,7 @@ export function createJob(ctx: AppContext, projectId: string, input: JobInput, a
   const schedule = normalizeBackupSchedule(input.schedule);
   const retention = normalizeBackupRetention(input.retention);
   const targetDir = validateTargetDir(machine, input.target_dir);
+  assertFolderFree(ctx, machine, targetDir, { type: 'job', key: '' });
   if (ctx.db.get('SELECT 1 FROM backup_jobs WHERE project_id = ? AND name = ?', projectId, name)) {
     throw new AppError('CONFLICT', 'Ein Job mit diesem Namen existiert bereits');
   }
@@ -174,6 +176,9 @@ export function updateJob(ctx: AppContext, projectId: string, jobId: string, inp
   const schedule = input.schedule === undefined ? parse<BackupSchedule>(job.schedule_json, normalizeBackupSchedule({ mode: 'off' })) : normalizeBackupSchedule(input.schedule);
   const retention = input.retention === undefined ? parse<BackupRetention>(job.retention_json, normalizeBackupRetention({})) : normalizeBackupRetention(input.retention);
   const targetDir = input.target_dir === undefined && machine.id === job.machine_id ? job.target_dir : validateTargetDir(machine, input.target_dir ?? job.target_dir);
+  if (machine.id !== job.machine_id || folderKey(machine.platform, targetDir) !== folderKey(machine.platform, job.target_dir)) {
+    assertFolderFree(ctx, machine, targetDir, { type: 'job', key: jobId });
+  }
   if (name !== job.name && ctx.db.get('SELECT 1 FROM backup_jobs WHERE project_id = ? AND name = ? AND id <> ?', projectId, name, jobId)) {
     throw new AppError('CONFLICT', 'Ein Job mit diesem Namen existiert bereits');
   }

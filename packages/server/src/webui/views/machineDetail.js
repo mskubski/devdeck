@@ -1,6 +1,6 @@
 import { get, post, put, state } from '../lib/api.js';
 import { autostartSwitch, bindAutostart } from '../lib/autostart.js';
-import { $, $$, esc, badge, fmtDate, timeAgo, toast, formModal, confirmModal, closeModal, setModalError } from '../lib/ui.js';
+import { $, $$, esc, badge, fmtDate, timeAgo, toast, formModal, confirmModal, closeModal } from '../lib/ui.js';
 import { icon } from '../lib/icons.js';
 import { remoteTab } from './machineRemote.js';
 import { shellTab } from './machineShell.js';
@@ -104,7 +104,7 @@ function mainTab(el, m, inv, reload) {
   bindAutostart(el, reload);
 
   $('#btn-edit-fields', el)?.addEventListener('click', async () => {
-    const res = await formModal({
+    await formModal({
       title: 'Eigene Felder',
       submitLabel: 'Speichern',
       bodyHtml: `
@@ -112,18 +112,17 @@ function mainTab(el, m, inv, reload) {
           <textarea name="fields" rows="10" placeholder="Standort: Laden&#10;Zuständig: Maurice">${esc(fields.map((f) => `${f.label}: ${f.value}`).join('\n'))}</textarea>
         </label>
         <span class="muted text-sm">Höchstens 30 Felder, Bezeichnung bis 60, Wert bis 500 Zeichen. Bitte keine Passwörter eintragen – dafür gibt es den Vault.</span>`,
+      onSubmit: async (res) => {
+        const parsed = res.data.fields.split('\n').map((l) => l.trim()).filter(Boolean).map((line) => {
+          const i = line.indexOf(':');
+          return i < 0 ? { label: line, value: '' } : { label: line.slice(0, i).trim(), value: line.slice(i + 1).trim() };
+        });
+        await put(`/api/machines/${m.id}/custom-fields`, { fields: parsed });
+        closeModal();
+        toast('Felder gespeichert', 'success');
+        reload();
+      },
     });
-    if (!res) return;
-    const parsed = res.data.fields.split('\n').map((l) => l.trim()).filter(Boolean).map((line) => {
-      const i = line.indexOf(':');
-      return i < 0 ? { label: line, value: '' } : { label: line.slice(0, i).trim(), value: line.slice(i + 1).trim() };
-    });
-    try {
-      await put(`/api/machines/${m.id}/custom-fields`, { fields: parsed });
-      closeModal();
-      toast('Felder gespeichert', 'success');
-      reload();
-    } catch (err) { setModalError(res.root, err.message); }
   });
 }
 

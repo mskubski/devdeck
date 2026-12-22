@@ -1,5 +1,5 @@
 import { get, state } from '../lib/api.js';
-import { $, esc, fmtDate, timeAgo } from '../lib/ui.js';
+import { $, esc, fmtDate, timeAgo, refreshLater } from '../lib/ui.js';
 import { icon } from '../lib/icons.js';
 import { appsCell } from './project/apps.js';
 
@@ -231,16 +231,11 @@ async function fillServerTile(el) {
   }
 }
 
-let timer = null;
-
 export async function renderDashboard(el) {
   const admin = state.user?.system_role === 'admin';
   const d = await get('/api/dashboard');
   render(el, d, admin);
   void fillServerTile(el);
   // Automatisch alle 60 Sekunden auffrischen, solange das Dashboard offen ist
-  clearTimeout(timer);
-  timer = setTimeout(() => {
-    if ((location.hash || '#/dashboard').startsWith('#/dashboard') && $('#dash-refresh') && !document.querySelector('.modal')) void renderDashboard(el).catch(() => undefined);
-  }, 60_000);
+  refreshLater(el, () => renderDashboard(el), 60_000);
 }
