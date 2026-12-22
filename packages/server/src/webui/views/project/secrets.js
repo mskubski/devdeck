@@ -1,5 +1,5 @@
 import { get, post, del } from '../../lib/api.js';
-import { $, $$, esc, badge, toast, formModal, setModalError, confirmModal, openModal, closeModal } from '../../lib/ui.js';
+import { $, $$, esc, badge, toast, formModal, confirmModal, openModal, closeModal } from '../../lib/ui.js';
 import { roleAtLeast } from '../../lib/roles.js';
 import { icon } from '../../lib/icons.js';
 import { ENV_HELP_HTML } from '../../lib/envHelp.js';
@@ -42,7 +42,7 @@ export async function renderSecrets(el, project) {
     </div>`;
 
   $('#btn-new-secret', el)?.addEventListener('click', async () => {
-    const res = await formModal({
+    await formModal({
       title: 'Neues Secret',
       submitLabel: 'Anlegen',
       bodyHtml: `
@@ -61,31 +61,29 @@ export async function renderSecrets(el, project) {
           </label>
         </div>
         <details class="text-sm"><summary class="muted">Was bedeutet das?</summary>${ENV_HELP_HTML}</details>`,
+      onSubmit: async (res) => {
+        await post(`/api/projects/${project.id}/secrets`, res.data);
+        closeModal();
+        toast('Secret angelegt', 'success');
+        renderSecrets(el, project);
+      },
     });
-    if (!res) return;
-    try {
-      await post(`/api/projects/${project.id}/secrets`, res.data);
-      closeModal();
-      toast('Secret angelegt', 'success');
-      renderSecrets(el, project);
-    } catch (err) { setModalError(res.root, err.message); }
   });
 
   for (const btn of $$('[data-set]', el)) {
     btn.addEventListener('click', async () => {
-      const res = await formModal({
+      await formModal({
         title: 'Wert setzen',
         submitLabel: 'Speichern',
         bodyHtml: `<label>Wert <textarea name="value" rows="3" required></textarea></label>
           <p class="muted text-sm">Der Wert wird sofort verschlüsselt gespeichert und ist danach nicht mehr im Klartext in diesem Formular sichtbar.</p>`,
+        onSubmit: async (res) => {
+          await post(`/api/projects/${project.id}/secrets/${btn.dataset.set}/values`, res.data);
+          closeModal();
+          toast('Wert gespeichert', 'success');
+          renderSecrets(el, project);
+        },
       });
-      if (!res) return;
-      try {
-        await post(`/api/projects/${project.id}/secrets/${btn.dataset.set}/values`, res.data);
-        closeModal();
-        toast('Wert gespeichert', 'success');
-        renderSecrets(el, project);
-      } catch (err) { setModalError(res.root, err.message); }
     });
   }
 

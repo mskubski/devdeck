@@ -34,6 +34,7 @@ describe('Backup-Replikation (Agent + Server)', () => {
   let dst: { id: string; token: string; client: ServerClient };
   let srcDir: string;
   let dstDir: string;
+  let legacyAgent = false; // Agent vor 0.20.2: kennt `delete_only` nicht
 
   const asAgent = async (name: string): Promise<{ id: string; token: string; client: ServerClient }> => {
     const m = await srv.enroll(cookie, name);
@@ -50,7 +51,7 @@ describe('Backup-Replikation (Agent + Server)', () => {
       let body: Record<string, unknown>;
       try {
         let data: unknown;
-        if (c.action === 'backup.prune') data = pruneReplica(c.payload.target_dir, c.payload.keep, c.payload.delete === true);
+        if (c.action === 'backup.prune') data = pruneReplica(c.payload.target_dir, c.payload.keep, c.payload.delete === true, legacyAgent ? undefined : c.payload.delete_only);
         else if (c.action === 'backup.export') data = await exportBundle(m.client, { replicaId: c.payload.replica_id, targetDir: c.payload.target_dir, bundle: c.payload.bundle });
         else if (c.action === 'backup.import') data = await importBundle(m.client, { replicaId: c.payload.replica_id, targetDir: c.payload.target_dir, bundle: c.payload.bundle });
         else continue;
@@ -82,6 +83,7 @@ describe('Backup-Replikation (Agent + Server)', () => {
     });
 
   beforeEach(async () => {
+    legacyAgent = false;
     tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'devdeck-replica-'));
     srcDir = path.join(tmp, 'primary');
     dstDir = path.join(tmp, 'replica');
@@ -221,5 +223,80 @@ describe('Backup-Replikation (Agent + Server)', () => {
     // Replik entfernen: Kopien bleiben liegen
     expect((await srv.request('DELETE', '/api/backups/replica', { cookie, body: { confirm: true } })).status).toBe(204);
     expect(listReplicaBundles(dstDir)).toEqual([name]);
+  });
+
+  describe('mehrere Backups im selben Ordner', () => {
+    const SYS_FOREIGN = 'devdeck-2026-09-01T03-00-00-000Z';
+
+    /** Zweiter Job, dessen Replik (wie bei früheren Einrichtungen) im selben Ordner liegt; seine Backups heißen genauso wie die eigenen. */
+    const shareFolder = (bundles: string[]): void => {
+      const now = new Date().toISOString();
+      srv.ctx.db.run(
+        `INSERT INTO backup_jobs (id, project_id, name, machine_id, target_dir, sources_json, schedule_json, retention_json, enabled, created_at, updated_at)
+         SELECT 'job2', project_id, 'Zweiter', machine_id, ?, sources_json, schedule_json, retention_json, 1, created_at, updated_at FROM backup_jobs WHERE id = ?`,
+        path.join(tmp, 'primary2'), jobId,
+      );
+      srv.ctx.db.run(
+        `INSERT INTO backup_replicas (id, scope, job_id, job_key, machine_id, target_dir, enabled, state, sync_requested, created_at, updated_at)
+         VALUES ('rep2', 'job', 'job2', 'job2', ?, ?, 0, 'idle', 0, ?, ?)`, dst.id, dstDir, now, now);
+      for (const name of bundles) {
+        srv.ctx.db.run(
+          `INSERT INTO project_backups (id, job_id, project_id, bundle_name, status, trigger_kind, origin, created_at, updated_at) VALUES (?, 'job2', ?, ?, 'success', 'manual', 'devdeck', ?, ?)`,
+          `b-${name}`, projectId, name, now, now);
+      }
+    };
+    const prepare = async (): Promise<void> => {
+      for (const n of ['2026-10-01_030000', '2026-10-02_030000']) makeBundle(srcDir, n, n);
+      await report(['2026-10-01_030000', '2026-10-02_030000']);
+      await putReplica({ machine_id: dst.id, target_dir: dstDir });
+      await settle();
+      makeBundle(dstDir, '2026-09-15_030000', 'fremd');
+      makeBundle(dstDir, SYS_FOREIGN, 'system');
+    };
+
+    for (const legacy of [false, true]) {
+      it(`Aufbewahrung löscht nur eigene Backups, nie die eines anderen Jobs oder System-Backups (${legacy ? 'älterer' : 'aktueller'} Agent)`, async () => {
+        legacyAgent = legacy;
+        await prepare();
+        shareFolder(['2026-09-15_030000']);
+        await report(['2026-10-02_030000']);
+        await settle();
+        expect(listReplicaBundles(dstDir).sort()).toEqual(['2026-09-15_030000', '2026-10-02_030000', SYS_FOREIGN]);
+      });
+    }
+
+    it('löscht nichts, solange die Backups des anderen Jobs unbekannt sind', async () => {
+      await prepare();
+      shareFolder([]);
+      await report(['2026-10-02_030000']);
+      await settle();
+      expect(listReplicaBundles(dstDir)).toHaveLength(4);
+    });
+
+    it('lehnt einen schon benutzten Ordner beim Einrichten ab, lässt bestehende Repliken aber weiter ändern', async () => {
+      await putReplica({ machine_id: dst.id, target_dir: dstDir });
+      const sys = await srv.request('PUT', '/api/backups/replica', { cookie, body: { machine_id: dst.id, target_dir: `${dstDir}${path.sep}` } });
+      expect(sys.status).toBe(400);
+      expect(sys.body.error.message).toMatch(/eigenen Ordner/);
+      const source = [{ id: 'd', kind: 'sqlite', label: 'DB', config: { path: path.join(tmp, 'x.db') } }];
+      const job = (dir: string, machine: string) => srv.request('POST', `/api/projects/${projectId}/backup-jobs`, { cookie, body: { name: 'Neu', machine_id: machine, target_dir: dir, sources: source, schedule: { mode: 'off' } } });
+      expect((await job(dstDir, dst.id)).status).toBe(400);
+      expect((await job(srcDir, src.id)).status).toBe(400);
+      shareFolder([]);
+      expect((await putReplica({ enabled: false })).status).toBe(200);
+    });
+
+    it('schlägt keinen Ordner im Benutzer-Ordner eines anderen vor und legt ihn nicht direkt unter /home an', async () => {
+      srv.ctx.db.run(`UPDATE machines SET platform='linux', workspace_root='/home/ziel' WHERE id=?`, dst.id);
+      srv.ctx.db.run(`UPDATE machines SET platform='linux', workspace_root='/home/quelle/Development' WHERE id=?`, src.id);
+      srv.ctx.db.run(`UPDATE backup_jobs SET target_dir='/home/quelle/backups' WHERE id=?`, jobId);
+      const choice = async () => (await srv.request('GET', '/api/backup-replicas', { cookie })).body.data.jobs[0].machines.find((m: any) => m.id === dst.id);
+      expect(await choice()).toMatchObject({ suggested_dir: '/home/ziel/devdeck-backups/app', alternative_dir: null });
+      // belegt → nächster freier Name
+      srv.ctx.db.run(
+        `INSERT INTO backup_replicas (id, scope, job_id, job_key, machine_id, target_dir, enabled, state, sync_requested, created_at, updated_at)
+         VALUES ('s', 'system', NULL, 'system', ?, '/home/ziel/devdeck-backups/app/', 0, 'idle', 0, '2026-01-01', '2026-01-01')`, dst.id);
+      expect((await choice()).suggested_dir).toBe('/home/ziel/devdeck-backups/app-2');
+    });
   });
 });

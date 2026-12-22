@@ -1,6 +1,6 @@
 import { get, post, put, patch, del } from '../../lib/api.js';
 import { replicaModal, replicaStatusHtml } from '../../lib/replica.js';
-import { $, $$, esc, badge, fmtDate, toast, confirmModal, closeModal, openModal, setModalError } from '../../lib/ui.js';
+import { $, $$, esc, badge, fmtDate, toast, confirmModal, closeModal, openModal, setModalError, refreshLater } from '../../lib/ui.js';
 import { roleAtLeast } from '../../lib/roles.js';
 import { icon } from '../../lib/icons.js';
 
@@ -206,7 +206,7 @@ export async function renderBackups(el, project) {
 
   // Solange etwas läuft: automatisch aktualisieren (nur solange diese Ansicht noch offen ist)
   if (jobs.some((j) => j.busy || j.replica?.busy) || jobs.some((j) => j.backups.some((b) => b.status === 'queued' || b.status === 'running'))) {
-    setTimeout(() => { if (el.isConnected && !document.querySelector('.modal')) reload(); }, 4000);
+    refreshLater(el, reload, 4000);
   }
 }
 

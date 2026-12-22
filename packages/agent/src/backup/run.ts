@@ -18,17 +18,19 @@ import { resolveWorkspacePath } from '../actions/workspaceStatus.js';
 import { buildItems, newManifestBase, scanBundles, writeManifest, type SourceResult } from './bundle.js';
 import { dirBytes, safeJoin } from './fsutil.js';
 import { backupDirectory, backupPostgres, backupSqlite } from './local.js';
+import { trackJob } from '../jobs.js';
 import { backupSupabase, legacyManifestFields, type SupabaseBackupResult } from './supabase.js';
 
 /** Pro Job läuft höchstens ein Backup bzw. Restore gleichzeitig. */
-const activeJobs = new Set<string>();
+const activeJobs = new Map<string, () => void>();
 
 export function claimJob(jobId: string): void {
   if (activeJobs.has(jobId)) throw new AppError('CONFLICT', 'Für diesen Job läuft bereits ein Backup oder Restore');
-  activeJobs.add(jobId);
+  activeJobs.set(jobId, trackJob('ein Backup oder Restore'));
 }
 
 export function releaseJob(jobId: string): void {
+  activeJobs.get(jobId)?.();
   activeJobs.delete(jobId);
 }
 

@@ -219,6 +219,7 @@ DevDeck verwaltet nur die Labels `P1`–`P5` (Priorität), `in-progress`, `known
 - **Regeln für Claude Code:** Bei Sync/Provision schreibt der Agent `.devdeck/` und `.claude/rules/devdeck.md` (Kontext lesen,
   nach jeder Änderung bauen/testen/committen/pushen). Beide Pfade werden lokal über `.git/info/exclude` ignoriert; das
   Repository bleibt sauber. Wer eigene Regeln in `CLAUDE.md` pflegt, setzt dort den Marker `<!-- devdeck:rules-included -->`.
+- **„Agent updaten“ dauert lange:** Ab Agent 0.20.2 wartet das Update bis zu 35 Minuten auf laufende Backups, Restores, Kopien und Befehle, damit der Neustart sie nicht abbricht; danach meldet es, was noch läuft.
 - **„Agent updaten“ meldet Erfolg, die Version bleibt aber alt:** Der Update-Auftrag holt den Code, baut ihn, startet den neuen Code probeweise (Fehler → Abbruch, alter Agent läuft weiter)
   und startet neu. Bleibt die gemeldete Version trotzdem alt, zeigt **Maschinen** den Hinweis „Update nicht angekommen“ mit Startdatei, Commit und Node-Version des laufenden Prozesses (ab Agent 0.7.0).
   Meist läuft ein zweiter, älterer Agent-Prozess parallel oder der Agent wird aus einem anderen Ordner/Container gestartet. Auf der Maschine prüfen: `ps -eo pid,lstart,cmd | grep "[a]gent/dist"` –

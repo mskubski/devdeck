@@ -1,5 +1,5 @@
 import { get, post, put, del } from '../../lib/api.js';
-import { $, $$, esc, toast, openModal, closeModal, confirmModal, fmtDate } from '../../lib/ui.js';
+import { $, $$, esc, toast, openModal, closeModal, confirmModal, fmtDate, bindModalForm, refreshLater } from '../../lib/ui.js';
 import { roleAtLeast } from '../../lib/roles.js';
 
 /** Architektur-Karte: weißes Feld über die volle Breite – Komponenten als Karten, Beziehungen als beschriftete Pfeile. */
@@ -203,7 +203,7 @@ const textToDetails = (t) => t.split('\n').map((l) => l.trim()).filter(Boolean).
   return i > 0 ? { label: l.slice(0, i).trim(), value: l.slice(i + 1).trim() } : { label: 'Info', value: l };
 });
 
-function editForm({ title, comp }) {
+function editForm({ title, comp, onSubmit }) {
   return new Promise((resolve) => {
     openModal(`
       <h2>${esc(title)}</h2>
@@ -213,20 +213,21 @@ function editForm({ title, comp }) {
         <label>Anbieter / Technik <input name="provider" value="${esc(comp?.provider ?? '')}" placeholder="z. B. Supabase, IONOS, Debian 13" /></label>
         <label>Beschreibung <textarea name="description" rows="3">${esc(comp?.description ?? '')}</textarea></label>
         <label>Details (eine Zeile je „Name: Wert“) <textarea name="details" rows="4">${esc(detailsToText(comp?.details ?? []))}</textarea></label>
-        <p class="error" id="an-error"></p>
+        <p class="error" id="modal-error"></p>
         <div class="modal-actions"><button class="btn ghost" type="button" id="an-cancel">Abbrechen</button><button class="btn" type="submit">Speichern</button></div>
       </form>`, (root) => {
-      $('#an-cancel', root).addEventListener('click', () => { closeModal(); resolve(null); });
-      $('#an-form', root).addEventListener('submit', (e) => {
-        e.preventDefault();
-        const f = Object.fromEntries(new FormData(e.target));
-        resolve({ data: { name: f.name, kind: f.kind, provider: f.provider || null, description: f.description || null, details: textToDetails(f.details) }, root });
-      });
-    });
+      $('#an-cancel', root).addEventListener('click', closeModal);
+      const form = $('#an-form', root);
+      const read = () => {
+        const f = Object.fromEntries(new FormData(form));
+        return { name: f.name, kind: f.kind, provider: f.provider || null, description: f.description || null, details: textToDetails(f.details) };
+      };
+      bindModalForm(form, root, { read, onSubmit, resolve });
+    }, () => resolve(null));
   });
 }
 
-function linkForm(model) {
+function linkForm(model, onSubmit) {
   return new Promise((resolve) => {
     const opts = model.components.map((c) => `<option value="${esc(c.key)}">${esc(c.name)}</option>`).join('');
     openModal(`
@@ -236,15 +237,12 @@ function linkForm(model) {
         <label>Nach <select name="to">${opts}</select></label>
         <label>Beschriftung <input name="label" required placeholder="z. B. liest / schreibt" /></label>
         <label>Beschreibung (optional) <textarea name="description" rows="2"></textarea></label>
-        <p class="error" id="an-error"></p>
+        <p class="error" id="modal-error"></p>
         <div class="modal-actions"><button class="btn ghost" type="button" id="an-cancel">Abbrechen</button><button class="btn" type="submit">Hinzufügen</button></div>
       </form>`, (root) => {
-      $('#an-cancel', root).addEventListener('click', () => { closeModal(); resolve(null); });
-      $('#an-form', root).addEventListener('submit', (e) => {
-        e.preventDefault();
-        resolve({ data: Object.fromEntries(new FormData(e.target)), root });
-      });
-    });
+      $('#an-cancel', root).addEventListener('click', closeModal);
+      bindModalForm($('#an-form', root), root, { onSubmit, resolve });
+    }, () => resolve(null));
   });
 }
 
@@ -294,21 +292,21 @@ export async function renderArchitecture(host, project) {
     try {
       const r = await post(`${base}/refresh`);
       toast(r.requested ? `Prüfung bei ${r.requested} Workspace(s) beauftragt – Ergebnis in wenigen Sekunden` : 'Keine online befindliche Maschine zum Prüfen', r.requested ? 'success' : 'info');
-      if (r.requested) setTimeout(reload, 8000);
+      if (r.requested) refreshLater(host, reload, 8000);
     } catch (err) { toast(err.message, 'error'); }
     e.target.disabled = false;
   });
   $('#an-add', host)?.addEventListener('click', async () => {
-    const res = await editForm({ title: 'Komponente hinzufügen', comp: null });
-    if (!res) return;
-    try { await post(`${base}/components`, res.data); closeModal(); toast('Komponente hinzugefügt', 'success'); reload(); }
-    catch (err) { $('#an-error', res.root).textContent = err.message; }
+    await editForm({ title: 'Komponente hinzufügen', comp: null,
+      onSubmit: async (res) => {
+        await post(`${base}/components`, res.data); closeModal(); toast('Komponente hinzugefügt', 'success'); reload();
+      },
+    });
   });
   $('#an-add-link', host)?.addEventListener('click', async () => {
-    const res = await linkForm(model);
-    if (!res) return;
-    try { await post(`${base}/links`, res.data); closeModal(); toast('Beziehung hinzugefügt', 'success'); reload(); }
-    catch (err) { $('#an-error', res.root).textContent = err.message; }
+    await linkForm(model, async (res) => {
+      await post(`${base}/links`, res.data); closeModal(); toast('Beziehung hinzugefügt', 'success'); reload();
+    });
   });
 
   $('#an-restore', host)?.addEventListener('click', (e) => {
@@ -349,10 +347,11 @@ export async function renderArchitecture(host, project) {
       const enc = encodeURIComponent(key);
       $('#an-edit', root)?.addEventListener('click', async () => {
         closeModal();
-        const res = await editForm({ title: `${c.name} bearbeiten`, comp: c });
-        if (!res) return;
-        try { await put(`${base}/components/${enc}`, res.data); closeModal(); toast('Gespeichert', 'success'); reload(); }
-        catch (err) { $('#an-error', res.root).textContent = err.message; }
+        await editForm({ title: `${c.name} bearbeiten`, comp: c,
+          onSubmit: async (res) => {
+            await put(`${base}/components/${enc}`, res.data); closeModal(); toast('Gespeichert', 'success'); reload();
+          },
+        });
       });
       $('#an-hide', root)?.addEventListener('click', async () => {
         try { await put(`${base}/components/${enc}`, { hidden: true }); closeModal(); toast('Ausgeblendet – unter dem Diagramm wiederherstellbar', 'success'); reload(); }

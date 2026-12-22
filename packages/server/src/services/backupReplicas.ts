@@ -2,11 +2,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { AppError, agentSupportsAction, isReplicableBundleName, isSafeTransferPath, BACKUP_MANIFEST_FILE, type TransferFile } from '@devdeck/shared';
+import { AppError, agentSupportsAction, isReplicableBundleName, isSafeTransferPath, BACKUP_MANIFEST_FILE, SYSTEM_BUNDLE_NAME_PATTERN, type TransferFile } from '@devdeck/shared';
 import type { AppContext } from '../context.js';
 import type { MachineRecord } from '../auth/middleware.js';
 import { assertMachineBindable, assertSafeBackupDir } from './machineBinding.js';
 import { audit } from './audit.js';
+import { assertFolderFree, folderUsers } from './backupFolders.js';
 import { enqueueCommand } from './provisioning.js';
 
 /**
@@ -256,6 +257,9 @@ export function setReplica(ctx: AppContext, scope: ReplicaScope, jobId: string |
   // Eine neue Maschine darf nur binden, wer sie verwenden darf (gleiche Regel wie bei Workspaces); eine bestehende Bindung bleibt unberührt
   if (!existing || existing.machine_id !== machine.id) assertMachineBindable(ctx, machine.id, job?.project_id ?? null, { id: actor.id });
   const dir = validateDir(machine, input.target_dir ?? existing?.target_dir);
+  const key = scope === 'system' ? SYSTEM_KEY : jobId!;
+  // Nur bei neuem Ziel prüfen: Bestehende Repliken lassen sich weiter ändern (z. B. pausieren), auch wenn sie sich einen Ordner teilen
+  if (!existing || existing.machine_id !== machine.id || existing.target_dir !== dir) assertFolderFree(ctx, machine, dir, { type: 'replica', key });
   needAgent(machine, ['backup.import', 'backup.prune']);
   if (job) {
     if (job.machine_id === machine.id) throw new AppError('VALIDATION', 'Die Replik muss auf einer anderen Maschine liegen als das Primär-Backup – sonst schützt sie nicht vor deren Ausfall');
@@ -312,10 +316,32 @@ export function requestReplicaSync(ctx: AppContext, scope: ReplicaScope, jobId: 
 
 /** Backups des Primären, die gespiegelt werden sollen (neueste zuerst). */
 export function primaryBundles(ctx: AppContext, row: ReplicaRow): string[] {
-  const names = row.scope === 'job'
-    ? ctx.db.all<{ n: string }>(`SELECT bundle_name AS n FROM project_backups WHERE job_id = ? AND status = 'success' AND bundle_name IS NOT NULL`, row.job_id).map((r) => r.n)
+  return bundlesOf(ctx, row.scope, row.job_id);
+}
+
+function bundlesOf(ctx: AppContext, scope: ReplicaScope, jobId: string | null): string[] {
+  const names = scope === 'job'
+    ? ctx.db.all<{ n: string }>(`SELECT bundle_name AS n FROM project_backups WHERE job_id = ? AND status = 'success' AND bundle_name IS NOT NULL`, jobId).map((r) => r.n)
     : ctx.db.all<{ target_path: string }>(`SELECT target_path FROM backups WHERE kind = 'system' AND status = 'success'`).map((r) => path.basename(r.target_path));
   return [...new Set(names.filter(isReplicableBundleName))].sort().reverse();
+}
+
+/**
+ * Backups im Ordner der Replik, die einem anderen gehören – Repliken und Jobs können sich aus früheren Einrichtungen einen Ordner teilen.
+ * `names`: müssen liegen bleiben. `unknown`: Ein Mitnutzer mit gleichen Namen hat gerade keine bekannten Backups; dann ist nicht
+ * entscheidbar, wem ein Ordner gehört, und es wird gar nichts gelöscht.
+ */
+function foreignBundles(ctx: AppContext, row: ReplicaRow, present: string[]): { names: Set<string>; unknown: boolean } {
+  const names = new Set(present.filter((n) => SYSTEM_BUNDLE_NAME_PATTERN.test(n) !== (row.scope === 'system')));
+  let unknown = false;
+  const platform = ctx.db.get<{ platform: string }>('SELECT platform FROM machines WHERE id = ?', row.machine_id)?.platform ?? 'linux';
+  for (const user of folderUsers(ctx, row.machine_id, platform, row.target_dir, { type: 'replica', key: row.job_key })) {
+    const system = user.key === SYSTEM_KEY;
+    const theirs = bundlesOf(ctx, system ? 'system' : 'job', system ? null : user.key);
+    if (theirs.length === 0 && system === (row.scope === 'system')) unknown = true;
+    for (const n of theirs) names.add(n);
+  }
+  return { names, unknown };
 }
 
 /** Ordner eines System-Backups auf dem Server (nur innerhalb des Backup-Ziels). */
@@ -374,11 +400,14 @@ function startPrune(ctx: AppContext, row: ReplicaRow): void {
   setState(ctx, row, { state: 'pruning', cur_command_id: id, cur_bundle: null, last_message: 'Prüft die Replik …' });
 }
 
-/** Schritt 2: begrenzt löschen. Alles, was nicht gelöscht werden darf, wird dem Agenten als „behalten“ mitgegeben. */
-function startPruneDelete(ctx: AppContext, row: ReplicaRow, keep: string[], plan: PrunePlan): void {
+/**
+ * Schritt 2: begrenzt löschen. `delete_only` nennt die Backups einzeln (Agent ab 0.20.2); ältere Agenten löschen alles, was nicht in
+ * `keep` steht – deshalb steht dort alles, was liegen bleiben muss (auch Backups anderer im selben Ordner).
+ */
+function startPruneDelete(ctx: AppContext, row: ReplicaRow, keep: string[], plan: PrunePlan, foreign: Set<string>): void {
   const id = enqueueCommand(ctx.db, {
     machineId: row.machine_id, action: 'backup.prune',
-    payload: { replica_id: row.id, target_dir: row.target_dir, keep: [...new Set([...keep, ...plan.protectedStale])], delete: true },
+    payload: { replica_id: row.id, target_dir: row.target_dir, keep: [...new Set([...keep, ...plan.protectedStale, ...foreign])], delete: true, delete_only: plan.allowed },
     ttlSeconds: 3600,
   });
   setState(ctx, row, { state: 'pruning', cur_command_id: id, cur_bundle: PRUNE_DELETE_STEP, last_message: `Räumt ${plan.allowed.length} veraltete Backup${plan.allowed.length === 1 ? '' : 's'} auf der Replik auf …` });
@@ -457,7 +486,10 @@ function stepReplica(ctx: AppContext, row: ReplicaRow, now: number): void {
     if (row.cur_bundle !== PRUNE_DELETE_STEP) {
       const keep = primaryBundles(ctx, fresh);
       // Ohne Backups beim Primären wird nie etwas gelöscht (z. B. wenn dessen Ordner gerade nicht lesbar war)
-      const plan = keep.length > 0 ? planReplicaPrune(present, keep, now) : null;
+      const wanted = new Set(keep);
+      const foreign = foreignBundles(ctx, fresh, present);
+      const own = present.filter((n) => wanted.has(n) || !foreign.names.has(n));
+      const plan = keep.length > 0 && !foreign.unknown ? planReplicaPrune(own, keep, now) : null;
       if (plan && plan.limitHit) {
         audit(ctx.db, {
           actor_type: 'system', actor_label: 'replikation', action: 'backup.replica.prune_limited', machine_id: fresh.machine_id, target_type: 'backup_replica', target_id: fresh.id,
@@ -466,7 +498,7 @@ function stepReplica(ctx: AppContext, row: ReplicaRow, now: number): void {
         });
       }
       if (plan && plan.allowed.length > 0) {
-        startPruneDelete(ctx, fresh, keep, plan);
+        startPruneDelete(ctx, fresh, keep, plan, foreign.names);
         return;
       }
     }
@@ -617,13 +649,28 @@ export function replicaDto(ctx: AppContext, row: ReplicaRow | undefined): Record
   };
 }
 
-function machineChoices(ctx: AppContext, sourceDir: string, sourcePlatform: string | null, slug: string): Array<Record<string, unknown>> {
+/** Benutzer-Ordner am Anfang eines Pfads (`/home/<name>`, `/Users/<name>`); null, wenn der Pfad nicht in einem liegt. */
+const homeOf = (dir: string): string | null => /^(\/home\/[^/]+|\/Users\/[^/]+)(\/|$)/.exec(dir)?.[1] ?? null;
+
+function machineChoices(ctx: AppContext, sourceDir: string, sourcePlatform: string | null, slug: string, key: string): Array<Record<string, unknown>> {
   const machines = ctx.db.all<MachineRecord>('SELECT * FROM machines WHERE revoked_at IS NULL ORDER BY name');
+  /** Belegte Ordner nicht vorschlagen: sonst `<ordner>-2`, `-3` … */
+  const free = (m: MachineRecord, dir: string): string => {
+    for (let i = 1; ; i += 1) {
+      const candidate = i === 1 ? dir : `${dir}-${i}`;
+      if (folderUsers(ctx, m.id, m.platform, candidate, { type: 'replica', key }).length === 0) return candidate;
+    }
+  };
   return machines.map((m) => {
     const p = pathFor(m.platform);
-    // Vorschlag: derselbe Pfad wie beim Primären (DevDeck-Standardpfad), wenn er auf der Ziel-Maschine gültig ist; sonst neben dem Workspace-Root
-    const samePath = sourcePlatform === null ? (p.isAbsolute(sourceDir) ? sourceDir : null) : ((sourcePlatform === 'win32') === (m.platform === 'win32') && p.isAbsolute(sourceDir) ? sourceDir : null);
-    const beside = m.workspace_root ? p.join(p.dirname(m.workspace_root), 'devdeck-backups', slug) : null;
+    // Vorschlag: derselbe Pfad wie beim Primären (DevDeck-Standardpfad), wenn er auf der Ziel-Maschine gültig ist (gleiche Pfadform, nicht im
+    // Benutzer-Ordner eines anderen); sonst neben dem Workspace-Root bzw. darin, wenn der Root selbst der Benutzer-Ordner ist
+    const sourceHome = homeOf(sourceDir);
+    const targetHome = m.workspace_root ? homeOf(m.workspace_root) : null;
+    const sameForm = (sourcePlatform === null || (sourcePlatform === 'win32') === (m.platform === 'win32')) && p.isAbsolute(sourceDir);
+    const samePath = sameForm && (!sourceHome || !targetHome || sourceHome === targetHome) ? free(m, sourceDir) : null;
+    const base = !m.workspace_root ? null : targetHome && p.resolve(m.workspace_root) === targetHome ? targetHome : p.dirname(m.workspace_root);
+    const beside = base ? free(m, p.join(base, 'devdeck-backups', slug)) : null;
     return {
       id: m.id, name: m.name, platform: m.platform, agent_status: m.agent_status, agent_version: m.agent_version,
       supported: agentSupportsAction(m.agent_version, 'backup.import') && agentSupportsAction(m.agent_version, 'backup.prune'),
@@ -640,7 +687,7 @@ export function jobReplicaOptions(ctx: AppContext, jobId: string): Array<Record<
     jobId,
   );
   if (!job) throw new AppError('NOT_FOUND', 'Backup-Job nicht gefunden');
-  return machineChoices(ctx, job.target_dir, job.platform, job.slug).filter((m) => m.id !== job.machine_id);
+  return machineChoices(ctx, job.target_dir, job.platform, job.slug, job.id).filter((m) => m.id !== job.machine_id);
 }
 
 /** Übersicht für die Backup-Seite (Admin): System-Backups und alle Projekt-Jobs mit Replik-Zustand und Maschinen-Auswahl. */
@@ -654,7 +701,7 @@ export function replicaOverview(ctx: AppContext): Record<string, unknown> {
     system: {
       source: { label: 'DevDeck-Server', dir: ctx.config.backupTarget, backups: systemCount },
       replica: replicaDto(ctx, getReplica(ctx, 'system', null)),
-      machines: machineChoices(ctx, ctx.config.backupTarget, null, 'devdeck-system'),
+      machines: machineChoices(ctx, ctx.config.backupTarget, null, 'devdeck-system', SYSTEM_KEY),
     },
     jobs: jobs.map((j) => ({
       id: j.id,
@@ -662,7 +709,7 @@ export function replicaOverview(ctx: AppContext): Record<string, unknown> {
       project: { id: j.project_id, name: j.project_name, slug: j.project_slug },
       source: { machine: j.machine_name, platform: j.machine_platform, dir: j.target_dir, backups: ctx.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM project_backups WHERE job_id = ? AND status = 'success'`, j.id)?.n ?? 0 },
       replica: replicaDto(ctx, getReplica(ctx, 'job', j.id)),
-      machines: machineChoices(ctx, j.target_dir, j.machine_platform, j.project_slug).filter((m) => m.id !== j.machine_id),
+      machines: machineChoices(ctx, j.target_dir, j.machine_platform, j.project_slug, j.id).filter((m) => m.id !== j.machine_id),
     })),
   };
 }

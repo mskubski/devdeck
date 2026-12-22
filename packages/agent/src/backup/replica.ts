@@ -34,14 +34,14 @@ export interface PruneResult {
   deleted: string[];
 }
 
-/** Backups löschen, die nicht in `keep` stehen (nur Ordner mit Backup-Namen und Manifest – alles andere bleibt unangetastet). */
-export function pruneReplica(targetDirRaw: string, keep: string[], del: boolean): PruneResult {
+/** Backups löschen, die nicht in `keep` stehen und – falls angegeben – in `only` genannt sind (nur Ordner mit Backup-Namen und Manifest – alles andere bleibt unangetastet). */
+export function pruneReplica(targetDirRaw: string, keep: string[], del: boolean, only?: string[]): PruneResult {
   const targetDir = checkTargetDir(targetDirRaw);
   const wanted = new Set(keep);
   const deleted: string[] = [];
   if (del) {
     for (const name of listReplicaBundles(targetDir)) {
-      if (wanted.has(name)) continue;
+      if (wanted.has(name) || (only && !only.includes(name))) continue;
       fs.rmSync(path.join(targetDir, name), { recursive: true, force: true });
       deleted.push(name);
     }

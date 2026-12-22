@@ -1,5 +1,5 @@
 import { get, post, patch, del } from '../lib/api.js';
-import { $, $$, esc, badge, timeAgo, toast, openModal, closeModal, setModalError, confirmModal } from '../lib/ui.js';
+import { $, $$, esc, badge, timeAgo, toast, openModal, closeModal, setModalError, confirmModal, refreshLater } from '../lib/ui.js';
 import { icon } from '../lib/icons.js';
 
 const STATUS = {
@@ -137,7 +137,7 @@ export async function renderMonitoring(el) {
   $$('[data-suggest]', el).forEach((b) => b.addEventListener('click', () => suggestModal(data, b.dataset.suggest || null, reload)));
 
   // laufend aktualisieren, solange die Ansicht offen ist und kein Dialog
-  setTimeout(() => { if (el.isConnected && location.hash.startsWith('#/monitoring') && !document.querySelector('.modal')) reload(); }, 20_000);
+  refreshLater(el, reload, 20_000);
 }
 
 function sessionStorageGet(k) { try { return sessionStorage.getItem(k); } catch { return null; } }

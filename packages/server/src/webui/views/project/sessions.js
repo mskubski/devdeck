@@ -1,5 +1,5 @@
 import { get, post } from '../../lib/api.js';
-import { $, $$, esc, badge, fmtDate, toast, formModal, setModalError, closeModal } from '../../lib/ui.js';
+import { $, $$, esc, badge, fmtDate, toast, formModal, closeModal } from '../../lib/ui.js';
 import { roleAtLeast } from '../../lib/roles.js';
 import { state } from '../../lib/api.js';
 import { icon } from '../../lib/icons.js';
@@ -70,20 +70,19 @@ export async function renderSessions(el, project) {
     </div>`;
 
   $('#btn-new-session', el)?.addEventListener('click', async () => {
-    const res = await formModal({
+    await formModal({
       title: 'Coding Session starten',
       submitLabel: 'Starten',
       bodyHtml: `
         <label>Ziel der Session <input name="goal" required placeholder="z. B. Login-Bug beheben" /></label>
         <label>Agent (optional) <input name="agent_name" placeholder="claude / codex" /></label>`,
+      onSubmit: async (res) => {
+        await post(`/api/projects/${project.id}/sessions`, res.data);
+        closeModal();
+        toast('Session gestartet', 'success');
+        renderSessions(el, project);
+      },
     });
-    if (!res) return;
-    try {
-      await post(`/api/projects/${project.id}/sessions`, res.data);
-      closeModal();
-      toast('Session gestartet', 'success');
-      renderSessions(el, project);
-    } catch (err) { setModalError(res.root, err.message); }
   });
 
   for (const btn of $$('[data-finish]', el)) {
@@ -99,7 +98,7 @@ export async function renderSessions(el, project) {
   for (const btn of $$('[data-handover]', el)) {
     btn.addEventListener('click', async () => {
       const sessionId = btn.dataset.handover;
-      const res = await formModal({
+      await formModal({
         title: 'Handover erstellen',
         submitLabel: 'Übergeben',
         bodyHtml: `
@@ -107,20 +106,19 @@ export async function renderSessions(el, project) {
           <label>Offene Punkte (eine Zeile je Punkt) <textarea name="open_items" rows="3"></textarea></label>
           <label>Geänderte Dateien (eine Zeile je Datei) <textarea name="changed_files" rows="2"></textarea></label>
           <label>Notizen <textarea name="notes" rows="3"></textarea></label>`,
+        onSubmit: async (res) => {
+          const payload = {
+            completed: linesToArray(res.data.completed),
+            open_items: linesToArray(res.data.open_items),
+            changed_files: linesToArray(res.data.changed_files),
+            notes: res.data.notes || '',
+          };
+          await post(`/api/projects/${project.id}/sessions/${sessionId}/handover`, { payload: JSON.stringify(payload) });
+          closeModal();
+          toast('Handover gespeichert', 'success');
+          renderSessions(el, project);
+        },
       });
-      if (!res) return;
-      const payload = {
-        completed: linesToArray(res.data.completed),
-        open_items: linesToArray(res.data.open_items),
-        changed_files: linesToArray(res.data.changed_files),
-        notes: res.data.notes || '',
-      };
-      try {
-        await post(`/api/projects/${project.id}/sessions/${sessionId}/handover`, { payload: JSON.stringify(payload) });
-        closeModal();
-        toast('Handover gespeichert', 'success');
-        renderSessions(el, project);
-      } catch (err) { setModalError(res.root, err.message); }
     });
   }
 }

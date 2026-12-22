@@ -1,5 +1,5 @@
 import { get, post, del } from '../../lib/api.js';
-import { $, esc, badge, toast, formModal, setModalError, confirmModal, closeModal } from '../../lib/ui.js';
+import { $, esc, badge, toast, formModal, confirmModal, closeModal } from '../../lib/ui.js';
 import { roleAtLeast } from '../../lib/roles.js';
 import { icon } from '../../lib/icons.js';
 
@@ -29,7 +29,7 @@ export async function renderMembers(el, project) {
     </div>`;
 
   $('#btn-add-member', el)?.addEventListener('click', async () => {
-    const res = await formModal({
+    await formModal({
       title: 'Mitglied hinzufügen',
       submitLabel: 'Hinzufügen',
       bodyHtml: `
@@ -42,14 +42,13 @@ export async function renderMembers(el, project) {
             <option value="owner">owner</option>
           </select>
         </label>`,
+      onSubmit: async (res) => {
+        await post(`/api/projects/${project.id}/members`, res.data);
+        closeModal();
+        toast('Mitglied hinzugefügt', 'success');
+        renderMembers(el, project);
+      },
     });
-    if (!res) return;
-    try {
-      await post(`/api/projects/${project.id}/members`, res.data);
-      closeModal();
-      toast('Mitglied hinzugefügt', 'success');
-      renderMembers(el, project);
-    } catch (err) { setModalError(res.root, err.message); }
   });
 
   for (const btn of el.querySelectorAll('[data-remove]')) {

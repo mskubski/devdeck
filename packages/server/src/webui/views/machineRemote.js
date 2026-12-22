@@ -1,5 +1,5 @@
 import { get, post, put, state } from '../lib/api.js';
-import { $, $$, esc, badge, fmtDate, toast, confirmModal, formModal, closeModal, setModalError } from '../lib/ui.js';
+import { $, $$, esc, badge, fmtDate, toast, confirmModal, formModal, closeModal } from '../lib/ui.js';
 import { icon } from '../lib/icons.js';
 import { remoteHints, exposureNote } from '../lib/remoteHints.js';
 
@@ -18,6 +18,8 @@ function disconnect() {
 window.addEventListener('hashchange', () => {
   if (active && !(location.hash.includes(`/machines/${active.machineId}`) && location.hash.includes('tab=remote'))) disconnect();
 });
+
+document.addEventListener('devdeck:logged-out', disconnect);
 
 const rows = (pairs) => `<dl class="kv">${pairs.filter(([, v]) => v !== null && v !== undefined && v !== '').map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v?.__html ?? esc(v)}</dd>`).join('')}</dl>`;
 const html = (s) => ({ __html: s });
@@ -51,25 +53,22 @@ function hintsHtml(m, open) {
 
 async function passwordDialog(m, reload) {
   const set = m.remote_password_set;
-  const r = await formModal({
+  await formModal({
     title: 'VNC-Passwort hinterlegen',
     submitLabel: 'Speichern',
     bodyHtml: `
       <p class="muted text-sm">Das Passwort des VNC-Servers auf „${esc(m.name)}“. Es wird verschlüsselt im Vault abgelegt und nie angezeigt – DevDeck nutzt es nur, um beim Verbinden automatisch anzumelden.${set ? ' Ein Passwort ist bereits hinterlegt; ein neuer Wert ersetzt es.' : ''}</p>
       <label>Passwort <input type="password" name="password" autocomplete="new-password" maxlength="64" ${set ? '' : 'required'} placeholder="${set ? 'leer lassen = unverändert' : ''}"></label>
       ${set ? '<label class="toggle"><input type="checkbox" role="switch" name="clear" value="1"><span class="track"></span>Hinterlegtes Passwort entfernen</label>' : ''}`,
+    onSubmit: async (r) => {
+      if (r.data.clear) await put(`/api/machines/${m.id}/remote/password`, { password: null });
+      else if (r.data.password) await put(`/api/machines/${m.id}/remote/password`, { password: r.data.password });
+      else { closeModal(); return; }
+      closeModal();
+      toast(r.data.clear ? 'Passwort entfernt' : 'Passwort gespeichert', 'success');
+      reload();
+    },
   });
-  if (!r) return;
-  try {
-    if (r.data.clear) await put(`/api/machines/${m.id}/remote/password`, { password: null });
-    else if (r.data.password) await put(`/api/machines/${m.id}/remote/password`, { password: r.data.password });
-    else { closeModal(); return; }
-    closeModal();
-    toast(r.data.clear ? 'Passwort entfernt' : 'Passwort gespeichert', 'success');
-    reload();
-  } catch (err) {
-    setModalError(r.root, err.message);
-  }
 }
 
 async function installDialog(m, el, reload) {

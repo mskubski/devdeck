@@ -1,5 +1,5 @@
 import { get, post, del } from '../lib/api.js';
-import { $, $$, esc, badge, fmtDate, timeAgo, toast, formModal, confirmModal, openModal, closeModal } from '../lib/ui.js';
+import { $, $$, esc, badge, fmtDate, timeAgo, toast, formModal, confirmModal, openModal, closeModal, refreshLater } from '../lib/ui.js';
 import { state } from '../lib/api.js';
 import { roleAtLeast } from '../lib/roles.js';
 import { icon } from '../lib/icons.js';
@@ -65,7 +65,7 @@ export async function renderMachines(el) {
     const projectOptions = state.memberships
       .filter((m) => roleAtLeast(m.role, 'maintainer'))
       .map((m) => `<option value="${esc(m.project_id)}">${esc(m.name)}</option>`).join('');
-    const res = await formModal({
+    await formModal({
       title: 'Maschine hinzufügen',
       submitLabel: 'Weiter',
       bodyHtml: `
@@ -73,14 +73,13 @@ export async function renderMachines(el) {
           ? `<label>Projekt (optional – ohne Zuordnung nur als Admin) <select name="project_id"><option value="">– ohne Projekt –</option>${projectOptions}</select></label>`
           : `<label>Projekt <select name="project_id" required>${projectOptions}</select></label>`}
         <label>Gültigkeit (Minuten) <input name="ttl_minutes" type="number" value="60" min="5" max="1440" /></label>`,
+      onSubmit: async (res) => {
+        const body = { ttl_minutes: Number(res.data.ttl_minutes) };
+        if (res.data.project_id) body.project_id = res.data.project_id;
+        const token = await post('/api/machines/enrollment-tokens', body);
+        showInstallModal(token.token);
+      },
     });
-    if (!res) return;
-    try {
-      const body = { ttl_minutes: Number(res.data.ttl_minutes) };
-      if (res.data.project_id) body.project_id = res.data.project_id;
-      const token = await post('/api/machines/enrollment-tokens', body);
-      showInstallModal(token.token);
-    } catch (err) { toast(err.message, 'error'); }
   });
 
   for (const btn of $$('[data-howto]', el)) {
@@ -109,17 +108,18 @@ export async function renderMachines(el) {
         for (let i = 0; i < 100; i += 1) {
           await new Promise((r) => setTimeout(r, 3000));
           const cmd = await get(`/api/machines/${btn.dataset.update}/commands/${command_id}`);
-          if (cmd.status === 'done') { toast('Agent aktualisiert, startet neu', 'success'); setTimeout(() => renderMachines(el), 6000); return; }
+          if (cmd.status === 'done') { toast('Agent aktualisiert, startet neu', 'success'); refreshLater(el, () => renderMachines(el), 6000); return; }
           if (cmd.status === 'failed' || cmd.status === 'expired') { toast(cmd.error || 'Update fehlgeschlagen', 'error'); return; }
         }
-        toast('Agent hat noch nicht geantwortet – siehe Agent-Log', 'error');
+        toast('Das Update läuft noch – es wartet auf laufende Backups, Kopien oder Befehle der Maschine. Details stehen im Agent-Log.', 'info');
       } catch (err) { toast(err.message, 'error'); }
     });
   }
 
   for (const btn of $$('[data-root]', el)) {
     btn.addEventListener('click', async () => {
-      const res = await formModal({
+      let commandId = null;
+      await formModal({
         title: `Workspace-Root von „${btn.dataset.name}“ ändern`,
         submitLabel: 'Ändern',
         bodyHtml: `
@@ -127,15 +127,16 @@ export async function renderMachines(el) {
             <input name="workspace_root" required value="${esc(btn.dataset.current)}" placeholder="D:\\DEVDECK" />
           </label>
           <span class="muted text-sm">Nur Workspaces unterhalb dieses Verzeichnisses dürfen synchronisiert/provisioniert werden. Das Verzeichnis wird bei Bedarf angelegt. Erfordert einen aktuellen Agent.</span>`,
+        onSubmit: async (res) => {
+          commandId = (await post(`/api/machines/${btn.dataset.root}/workspace-root`, { workspace_root: res.data.workspace_root })).command_id;
+        },
       });
-      if (!res) return;
+      if (!commandId) return;
       try {
-        const { command_id } = await post(`/api/machines/${btn.dataset.root}/workspace-root`, { workspace_root: res.data.workspace_root });
-        closeModal();
         toast('Änderung beauftragt …', 'info');
         for (let i = 0; i < 20; i += 1) {
           await new Promise((r) => setTimeout(r, 1500));
-          const cmd = await get(`/api/machines/${btn.dataset.root}/commands/${command_id}`);
+          const cmd = await get(`/api/machines/${btn.dataset.root}/commands/${commandId}`);
           if (cmd.status === 'done') { toast('Workspace-Root geändert', 'success'); renderMachines(el); return; }
           if (cmd.status === 'failed' || cmd.status === 'expired') { toast(cmd.error || 'Änderung fehlgeschlagen', 'error'); return; }
         }

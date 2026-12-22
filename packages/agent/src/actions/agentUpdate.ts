@@ -11,8 +11,12 @@ import { planUpdate } from '../updatePlan.js';
 import { AGENT_VERSION } from '../config.js';
 import { getRunningHead, setRunningHead } from '../runtimeInfo.js';
 import { installEnv, sanitizedEnv } from '../commandPolicy.js';
+import { activeJobLabels, markRestarting, waitForIdle } from '../jobs.js';
 
 const exec = promisify(execFile);
+
+/** So lange wartet ein Update auf laufende Backups, Kopien und Befehle (ein Befehl darf höchstens 30 Minuten laufen). */
+const IDLE_WAIT_MS = 35 * 60_000;
 
 /** Repo-Root der laufenden Agent-Installation (packages/agent/dist/actions → Repo). */
 function repoRoot(): string {
@@ -68,6 +72,7 @@ export async function recordRunningHead(): Promise<void> {
 
 /** Nach dem Ergebnis-Report neu starten (systemd startet bei Exit-Code ≠ 0, sonst Selbst-Respawn). */
 function scheduleRestart(): void {
+  markRestarting();
   setTimeout(() => {
     log.info('Neustart nach Update …');
     if (process.env.INVOCATION_ID) {
@@ -86,9 +91,13 @@ function scheduleRestart(): void {
 
 /**
  * agent.update – aktualisiert die Agent-Installation: nur Fast-Forward-Pull
- * (nie reset/stash), npm install, Build, danach Neustart.
+ * (nie reset/stash), npm install, Build, danach Neustart. Wartet vorher auf laufende Backups, Kopien und Befehle
+ * (währenddessen nimmt der Worker nichts Neues an), damit der Neustart sie nicht abbricht.
  */
 registerAction('agent.update', async () => {
+  const busy = activeJobLabels();
+  if (busy.length > 0) log.info(`Update wartet, bis fertig ist: ${busy.join(', ')}`);
+  await waitForIdle(IDLE_WAIT_MS);
   const root = repoRoot();
   let changed = await changedTrackedFiles(root);
   // package-lock.json wird von npm gelegentlich umgeschrieben und ist nie von Hand geändert → zurücksetzen statt blockieren

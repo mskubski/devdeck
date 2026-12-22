@@ -1,5 +1,5 @@
 import { get, post, patch, del } from '../../lib/api.js';
-import { $, $$, esc, badge, fmtDate, toast, formModal, setModalError, closeModal, confirmModal } from '../../lib/ui.js';
+import { $, $$, esc, badge, fmtDate, toast, formModal, closeModal, confirmModal } from '../../lib/ui.js';
 import { roleAtLeast } from '../../lib/roles.js';
 import { icon } from '../../lib/icons.js';
 
@@ -64,7 +64,7 @@ export async function renderTasks(el, project) {
   });
 
   $('#btn-new-task', el)?.addEventListener('click', async () => {
-    const res = await formModal({
+    await formModal({
       title: 'Neuer Task',
       submitLabel: 'Anlegen',
       bodyHtml: `
@@ -79,14 +79,13 @@ export async function renderTasks(el, project) {
             <option value="5">5 – hoch</option>
           </select>
         </label>`,
+      onSubmit: async (res) => {
+        await post(`/api/projects/${project.id}/tasks`, { ...res.data, priority: Number(res.data.priority) });
+        closeModal();
+        toast('Task angelegt', 'success');
+        renderTasks(el, project);
+      },
     });
-    if (!res) return;
-    try {
-      await post(`/api/projects/${project.id}/tasks`, { ...res.data, priority: Number(res.data.priority) });
-      closeModal();
-      toast('Task angelegt', 'success');
-      renderTasks(el, project);
-    } catch (err) { setModalError(res.root, err.message); }
   });
 
   const refresh = () => renderTasks(el, project);

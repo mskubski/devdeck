@@ -55,30 +55,54 @@ export function toast(message, variant = 'info') {
   setTimeout(() => el.remove(), 4200);
 }
 
+// ---------- Ansicht auffrischen ----------
+const refreshTimers = new WeakMap();
+/**
+ * Ansicht `el` nach `ms` neu laden, solange sie noch angezeigt wird. Je Ansicht läuft höchstens ein Timer
+ * (ein neuer Aufruf ersetzt den alten); bei offenem Dialog wird später erneut versucht.
+ */
+export function refreshLater(el, reload, ms) {
+  clearTimeout(refreshTimers.get(el));
+  refreshTimers.set(el, setTimeout(async () => {
+    if (!el.isConnected) return;
+    if (document.querySelector('.modal')) { refreshLater(el, reload, ms); return; }
+    try {
+      await reload();
+    } catch {
+      if (el.isConnected) refreshLater(el, reload, ms); // z. B. Server startet gerade neu
+    }
+  }, ms));
+}
+
 // ---------- Modal ----------
 let modalRoot = null;
+let openDialog = null;
 export function closeModal() {
   if (!modalRoot) modalRoot = document.getElementById('modal-root');
+  const dialog = openDialog;
+  openDialog = null;
+  if (dialog) document.removeEventListener('keydown', dialog.onKey);
   if (modalRoot) modalRoot.innerHTML = '';
+  dialog?.onClose?.();
 }
 
 /**
  * Modal mit beliebigem Inner-HTML öffnen. `onMount(root)` kann Listener registrieren.
- * ESC und Klick auf Backdrop schließen das Modal.
+ * ESC und Klick auf Backdrop schließen das Modal; `onClose` läuft bei jedem Schließen (auch wenn ein anderes Modal es ersetzt).
  */
-export function openModal(innerHtml, onMount) {
-  if (!modalRoot) modalRoot = document.getElementById('modal-root');
+export function openModal(innerHtml, onMount, onClose) {
+  closeModal();
   if (!modalRoot) return;
   modalRoot.innerHTML = `<div class="modal-backdrop" id="modal-backdrop"><div class="modal" role="dialog" aria-modal="true">${innerHtml}</div></div>`;
   const backdrop = $('#modal-backdrop', modalRoot);
   backdrop.addEventListener('click', (e) => { if (e.target === backdrop) closeModal(); });
-  document.addEventListener('keydown', function onKey(e) {
-    if (e.key === 'Escape') { closeModal(); document.removeEventListener('keydown', onKey); }
-  });
+  const onKey = (e) => { if (e.key === 'Escape') closeModal(); };
+  document.addEventListener('keydown', onKey);
+  openDialog = { onKey, onClose };
   if (onMount) onMount($('.modal', modalRoot));
 }
 
-/** Bestätigungsdialog für destruktive Aktionen (Server erwartet `confirm:true`). */
+/** Bestätigungsdialog für destruktive Aktionen (Server erwartet `confirm:true`). Schließen ohne Auswahl zählt als „Abbrechen“. */
 export function confirmModal({ title, message, confirmLabel = 'Bestätigen', danger = true }) {
   return new Promise((resolve) => {
     openModal(`
@@ -89,14 +113,39 @@ export function confirmModal({ title, message, confirmLabel = 'Bestätigen', dan
         <button class="btn ${danger ? 'danger' : ''}" id="modal-confirm" type="button">${esc(confirmLabel)}</button>
       </div>
     `, (root) => {
-      $('#modal-cancel', root).addEventListener('click', () => { closeModal(); resolve(false); });
-      $('#modal-confirm', root).addEventListener('click', () => { closeModal(); resolve(true); });
-    });
+      $('#modal-cancel', root).addEventListener('click', closeModal);
+      $('#modal-confirm', root).addEventListener('click', () => { resolve(true); closeModal(); });
+    }, () => resolve(false));
   });
 }
 
-/** Generisches Form-Modal: Felder als HTML übergeben, Promise liefert FormData-Objekt oder null. */
-export function formModal({ title, bodyHtml, submitLabel = 'Speichern' }) {
+/**
+ * Absenden eines Formulars im Modal. Mit `onSubmit(res)` bleibt der Dialog offen, bis es gelingt: Ein Fehler erscheint im Formular,
+ * danach kann korrigiert und erneut gesendet werden. Während des Sendens ist der Knopf gesperrt. Ohne `onSubmit` liefert `resolve` sofort.
+ */
+export function bindModalForm(form, root, { read = () => Object.fromEntries(new FormData(form)), onSubmit, resolve }) {
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const button = form.querySelector('button[type=submit]');
+    if (button?.disabled) return;
+    const res = { data: read(), form, root };
+    if (!onSubmit) { resolve(res); return; }
+    if (button) button.disabled = true;
+    setModalError(root, '');
+    try {
+      await onSubmit(res);
+      resolve(res);
+      if (root.isConnected) closeModal(); // nicht schließen, wenn onSubmit schon einen anderen Dialog geöffnet hat
+    } catch (err) {
+      setModalError(root, err.message);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  });
+}
+
+/** Generisches Form-Modal: Felder als HTML übergeben; Promise liefert { data, form, root } oder null (abgebrochen). `onSubmit`: siehe `bindModalForm`. */
+export function formModal({ title, bodyHtml, submitLabel = 'Speichern', onSubmit }) {
   return new Promise((resolve) => {
     openModal(`
       <h2>${esc(title)}</h2>
@@ -109,13 +158,9 @@ export function formModal({ title, bodyHtml, submitLabel = 'Speichern' }) {
         </div>
       </form>
     `, (root) => {
-      const form = $('#modal-form', root);
-      $('#modal-cancel', root).addEventListener('click', () => { closeModal(); resolve(null); });
-      form.addEventListener('submit', (e) => {
-        e.preventDefault();
-        resolve({ data: Object.fromEntries(new FormData(form)), form, root });
-      });
-    });
+      $('#modal-cancel', root).addEventListener('click', closeModal);
+      bindModalForm($('#modal-form', root), root, { onSubmit, resolve });
+    }, () => resolve(null));
   });
 }
 

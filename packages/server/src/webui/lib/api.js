@@ -1,6 +1,19 @@
 // DevDeck Web UI – zentraler API-Client + globaler Zustand.
 export const state = { user: null, memberships: [] };
 
+let checkingSession = false;
+/** 401 heißt nicht immer „abgemeldet“ (z. B. abgelaufenes GitHub-Token): erst die eigene Sitzung prüfen, dann zur Anmeldung wechseln. */
+async function checkSession() {
+  if (checkingSession || !state.user) return;
+  checkingSession = true;
+  try {
+    const me = await fetch('/api/auth/me', { credentials: 'same-origin' });
+    if (me.status === 401 && state.user) document.dispatchEvent(new CustomEvent('devdeck:session-expired'));
+  } catch { /* Server nicht erreichbar: angemeldet lassen */ } finally {
+    checkingSession = false;
+  }
+}
+
 export async function api(path, options = {}) {
   const res = await fetch(path, {
     credentials: 'same-origin',
@@ -14,6 +27,7 @@ export async function api(path, options = {}) {
     const err = new Error(message);
     err.code = body?.error?.code;
     err.status = res.status;
+    if (res.status === 401) void checkSession();
     throw err;
   }
   return body?.data;

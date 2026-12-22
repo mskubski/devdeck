@@ -1,5 +1,5 @@
 import { get, post, patch } from '../lib/api.js';
-import { $, $$, esc, badge, fmtDate, toast, formModal, setModalError, confirmModal, closeModal } from '../lib/ui.js';
+import { $, $$, esc, badge, fmtDate, toast, formModal, confirmModal, closeModal } from '../lib/ui.js';
 import { icon } from '../lib/icons.js';
 
 export async function renderUsers(el) {
@@ -35,7 +35,7 @@ export async function renderUsers(el) {
     </div>`;
 
   $('#btn-new-user', el).addEventListener('click', async () => {
-    const res = await formModal({
+    await formModal({
       title: 'Benutzer anlegen',
       submitLabel: 'Anlegen',
       bodyHtml: `
@@ -45,29 +45,27 @@ export async function renderUsers(el) {
         <label>Systemrolle
           <select name="system_role"><option value="developer" selected>developer</option><option value="admin">admin</option></select>
         </label>`,
+      onSubmit: async (res) => {
+        await post('/api/users', res.data);
+        closeModal();
+        toast('Benutzer angelegt', 'success');
+        renderUsers(el);
+      },
     });
-    if (!res) return;
-    try {
-      await post('/api/users', res.data);
-      closeModal();
-      toast('Benutzer angelegt', 'success');
-      renderUsers(el);
-    } catch (err) { setModalError(res.root, err.message); }
   });
 
   for (const btn of $$('[data-reset]', el)) {
     btn.addEventListener('click', async () => {
-      const res = await formModal({
+      await formModal({
         title: 'Neues Passwort setzen',
         submitLabel: 'Setzen',
         bodyHtml: '<label>Neues Passwort <input name="password" type="password" required minlength="8" /></label>',
+        onSubmit: async (res) => {
+          await patch(`/api/users/${btn.dataset.reset}`, res.data);
+          closeModal();
+          toast('Passwort gesetzt – alle Sessions des Benutzers wurden beendet', 'success');
+        },
       });
-      if (!res) return;
-      try {
-        await patch(`/api/users/${btn.dataset.reset}`, res.data);
-        closeModal();
-        toast('Passwort gesetzt – alle Sessions des Benutzers wurden beendet', 'success');
-      } catch (err) { setModalError(res.root, err.message); }
     });
   }
 

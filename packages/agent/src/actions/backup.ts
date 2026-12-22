@@ -161,7 +161,9 @@ registerAction('backup.restore', async (ctx) => {
 /** backup.prune – Replik prüfen und die Aufbewahrung spiegeln: löscht Backups, die es beim Primären nicht mehr gibt; meldet, was vorhanden ist. */
 registerAction('backup.prune', async (ctx) => {
   const keep = Array.isArray(ctx.payload.keep) ? ctx.payload.keep.filter((x): x is string => typeof x === 'string') : [];
-  const result = pruneReplica(str(ctx.payload.target_dir, 'target_dir'), keep, ctx.payload.delete === true);
+  // Server ab Agent 0.20.2: nennt die zu löschenden Backups einzeln – alles andere im Ordner bleibt liegen
+  const only = Array.isArray(ctx.payload.delete_only) ? ctx.payload.delete_only.filter((x): x is string => typeof x === 'string') : undefined;
+  const result = pruneReplica(str(ctx.payload.target_dir, 'target_dir'), keep, ctx.payload.delete === true, only);
   if (result.deleted.length) log.info(`Replik: ${result.deleted.length} Backup(s) gelöscht (Aufbewahrung des Primären gespiegelt)`);
   return { ...result };
 });

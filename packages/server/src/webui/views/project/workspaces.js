@@ -1,5 +1,5 @@
 import { get, post, patch, del } from '../../lib/api.js';
-import { $, $$, esc, badge, fmtDate, toast, formModal, setModalError, confirmModal, closeModal, openModal } from '../../lib/ui.js';
+import { $, $$, esc, badge, fmtDate, toast, formModal, setModalError, confirmModal, closeModal, openModal, bindModalForm } from '../../lib/ui.js';
 import { roleAtLeast } from '../../lib/roles.js';
 import { icon } from '../../lib/icons.js';
 import { ENV_HELP_HTML } from '../../lib/envHelp.js';
@@ -139,7 +139,7 @@ const sepOf = (m) => (m?.platform === 'win32' ? '\\' : '/');
  * Formular zum Registrieren/Bearbeiten eines Workspaces. Zeigt den Workspace-Root der gewählten Maschine
  * (der Pfad muss darunter liegen) und füllt ihn als Vorschlag ein.
  */
-function workspaceForm({ title, submitLabel, machines, initial = {} }) {
+function workspaceForm({ title, submitLabel, machines, initial = {}, onSubmit }) {
   return new Promise((resolve) => {
     const machineOptions = machines.map((m) =>
       `<option value="${esc(m.id)}" ${m.id === initial.machine_id ? 'selected' : ''}>${esc(m.name)}</option>`).join('');
@@ -176,12 +176,9 @@ function workspaceForm({ title, submitLabel, machines, initial = {} }) {
       };
       select.addEventListener('change', refreshHint);
       refreshHint();
-      $('#modal-cancel', root).addEventListener('click', () => { closeModal(); resolve(null); });
-      form.addEventListener('submit', (e) => {
-        e.preventDefault();
-        resolve({ data: Object.fromEntries(new FormData(form)), root });
-      });
-    });
+      $('#modal-cancel', root).addEventListener('click', closeModal);
+      bindModalForm(form, root, { onSubmit, resolve });
+    }, () => resolve(null));
   });
 }
 
@@ -246,17 +243,17 @@ export async function renderWorkspaces(el, project) {
   $('#btn-rollout', el)?.addEventListener('click', () => runRolloutFlow(project, workspaces, machines, () => renderWorkspaces(el, project)));
 
   $('#btn-new-workspace', el)?.addEventListener('click', async () => {
-    const res = await workspaceForm({ title: 'Workspace registrieren', submitLabel: 'Registrieren', machines });
-    if (!res) return;
-    try {
-      await post(`/api/projects/${project.id}/workspaces`, {
-        ...res.data,
-        machine_id: res.data.machine_id || undefined,
-      });
-      closeModal();
-      toast('Workspace registriert', 'success');
-      renderWorkspaces(el, project);
-    } catch (err) { setModalError(res.root, err.message); }
+    await workspaceForm({ title: 'Workspace registrieren', submitLabel: 'Registrieren', machines,
+      onSubmit: async (res) => {
+        await post(`/api/projects/${project.id}/workspaces`, {
+          ...res.data,
+          machine_id: res.data.machine_id || undefined,
+        });
+        closeModal();
+        toast('Workspace registriert', 'success');
+        renderWorkspaces(el, project);
+      },
+    });
   });
 
   for (const btn of $$('[data-status]', el)) {
@@ -279,14 +276,14 @@ export async function renderWorkspaces(el, project) {
   for (const btn of $$('[data-edit]', el)) {
     btn.addEventListener('click', async () => {
       const w = workspaces.find((x) => x.id === btn.dataset.edit);
-      const res = await workspaceForm({ title: 'Workspace bearbeiten', submitLabel: 'Speichern', machines, initial: { ...w, default_branch: project.default_branch } });
-      if (!res) return;
-      try {
-        await patch(`/api/workspaces/${w.id}`, { ...res.data, machine_id: res.data.machine_id || undefined });
-        closeModal();
-        toast('Workspace gespeichert', 'success');
-        renderWorkspaces(el, project);
-      } catch (err) { setModalError(res.root, err.message); }
+      await workspaceForm({ title: 'Workspace bearbeiten', submitLabel: 'Speichern', machines, initial: { ...w, default_branch: project.default_branch },
+        onSubmit: async (res) => {
+          await patch(`/api/workspaces/${w.id}`, { ...res.data, machine_id: res.data.machine_id || undefined });
+          closeModal();
+          toast('Workspace gespeichert', 'success');
+          renderWorkspaces(el, project);
+        },
+      });
     });
   }
   for (const btn of $$('[data-delete]', el)) {
@@ -453,15 +450,15 @@ function deployDialog(w, project, workspaces) {
       };
       form.elements.branch.addEventListener('input', refresh);
       refresh();
-      $('#deploy-cancel', root).addEventListener('click', () => { closeModal(); resolve(null); });
+      $('#deploy-cancel', root).addEventListener('click', closeModal);
       form.addEventListener('submit', (e) => {
         e.preventDefault();
         const branch = form.elements.branch.value.trim();
         if (!branch) return;
-        closeModal();
         resolve({ branch, remember: !remember.hidden && form.elements.remember.checked });
+        closeModal();
       });
-    });
+    }, () => resolve(null));
   });
 }
 
