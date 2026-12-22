@@ -149,10 +149,10 @@ export function createJob(ctx: AppContext, projectId: string, input: JobInput, a
   const schedule = normalizeBackupSchedule(input.schedule);
   const retention = normalizeBackupRetention(input.retention);
   const targetDir = validateTargetDir(machine, input.target_dir);
-  assertFolderFree(ctx, machine, targetDir, { type: 'job', key: '' });
   if (ctx.db.get('SELECT 1 FROM backup_jobs WHERE project_id = ? AND name = ?', projectId, name)) {
     throw new AppError('CONFLICT', 'Ein Job mit diesem Namen existiert bereits');
   }
+  assertFolderFree(ctx, machine, targetDir, { type: 'job', key: '' });
   const id = randomUUID();
   const now = new Date().toISOString();
   // Ein neuer Job löst nicht sofort einen geplanten Lauf aus: der Zeitplan beginnt jetzt.
