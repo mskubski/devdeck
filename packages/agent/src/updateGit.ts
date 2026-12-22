@@ -6,6 +6,16 @@ export function updateBranch(): string {
   return process.env.DEVDECK_UPDATE_BRANCH || 'main';
 }
 
+/**
+ * Geänderte versionierte Dateien der Installation. Unversionierte Dateien (Notizen, lokale Dokumente) zählen nicht:
+ * Checkout und Fast-Forward lassen sie liegen, und Git bricht ab, statt eine davon zu überschreiben.
+ */
+export async function changedTrackedFiles(root: string): Promise<string[]> {
+  const res = await git(root, ['status', '--porcelain', '--untracked-files=no']);
+  if (res.code !== 0) throw new AppError('INTERNAL', `git status fehlgeschlagen: ${res.stderr.trim().slice(0, 300)}`);
+  return res.stdout.split('\n').filter(Boolean).map((line) => line.slice(3).trim());
+}
+
 export interface GitMove {
   beforeBranch: string;
   beforeHash: string;
@@ -17,7 +27,7 @@ export interface GitMove {
 /**
  * Holt `origin/<target>` und führt den Checkout per Fast-Forward darauf. Steht der Ordner auf einem anderen Branch
  * (z. B. einem längst gemergten Feature-Branch, dessen Remote gelöscht wurde), wird auf `<target>` gewechselt –
- * statt an „no such ref was fetched“ zu scheitern. Vorausgesetzt: der Baum ist sauber (vom Aufrufer geprüft).
+ * statt an „no such ref was fetched“ zu scheitern. Vorausgesetzt: keine geänderten versionierten Dateien (vom Aufrufer geprüft).
  * Nie reset/stash; ein Update, das nicht per Fast-Forward möglich ist, bricht ab.
  */
 export interface SwitchGuard {
@@ -83,7 +93,7 @@ export async function fastForwardToTarget(root: string, target = updateBranch(),
   return { beforeBranch, beforeHash, before, after, switched };
 }
 
-/** Nach einem Fehlschlag zurück auf den vorherigen Stand (Baum war vorher sauber). */
+/** Nach einem Fehlschlag zurück auf den vorherigen Stand (versionierte Dateien waren vorher unverändert). */
 export async function rollbackMove(root: string, move: GitMove): Promise<void> {
   if (move.beforeBranch && move.beforeBranch !== 'HEAD') await git(root, ['checkout', '-f', move.beforeBranch]);
   await git(root, ['reset', '--hard', move.beforeHash]);

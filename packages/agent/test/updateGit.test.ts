@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { fastForwardToTarget, rollbackMove } from '../src/updateGit.js';
+import { changedTrackedFiles, fastForwardToTarget, rollbackMove } from '../src/updateGit.js';
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -81,6 +81,37 @@ describe('Agent-Update: Git-Zielbranch (fast-forward auf origin/main)', () => {
     git(prod, 'checkout', 'lokal');
     await expect(fastForwardToTarget(prod, 'main')).rejects.toMatchObject({ code: 'GIT_CONFLICT' });
     expect(git(prod, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('lokal');
+  });
+
+  it('unversionierte Dateien blockieren nicht und bleiben bei Branch-Wechsel, Update und Rücknahme erhalten', async () => {
+    git(prod, 'checkout', '-b', 'alt');
+    fs.writeFileSync(path.join(prod, 'notiz.md'), 'meine Notiz');
+    expect(await changedTrackedFiles(prod)).toEqual([]);
+    commit(dev, 'a.txt', 'v2');
+    git(dev, 'push', 'origin', 'main');
+    const move = await fastForwardToTarget(prod, 'main');
+    expect(git(prod, 'log', '-1', '--format=%s')).toBe('v2');
+    expect(fs.readFileSync(path.join(prod, 'notiz.md'), 'utf8')).toBe('meine Notiz');
+    await rollbackMove(prod, move);
+    expect(fs.readFileSync(path.join(prod, 'notiz.md'), 'utf8')).toBe('meine Notiz');
+  });
+
+  it('überschreibt eine unversionierte Datei nie, auch wenn das Update dieselbe Datei mitbringt', async () => {
+    git(prod, 'checkout', '-b', 'alt');
+    fs.writeFileSync(path.join(prod, 'notiz.md'), 'meine Notiz');
+    commit(dev, 'notiz.md', 'aus dem Repo');
+    git(dev, 'push', 'origin', 'main');
+    await expect(fastForwardToTarget(prod, 'main')).rejects.toMatchObject({ code: 'GIT_CONFLICT' });
+    expect(fs.readFileSync(path.join(prod, 'notiz.md'), 'utf8')).toBe('meine Notiz');
+    expect(git(prod, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('alt');
+  });
+
+  it('meldet geänderte versionierte Dateien, auch vorgemerkte', async () => {
+    commit(prod, 'b.txt', 'b');
+    fs.writeFileSync(path.join(prod, 'a.txt'), 'lokal geändert');
+    fs.writeFileSync(path.join(prod, 'b.txt'), 'vorgemerkt');
+    git(prod, 'add', 'b.txt');
+    expect((await changedTrackedFiles(prod)).sort()).toEqual(['a.txt', 'b.txt']);
   });
 
   it('meldet unerreichbares Remote verständlich', async () => {
