@@ -2,7 +2,7 @@ import { AGENT_ACTIONS, type AgentAction, AppError } from '@devdeck/shared';
 import type { ServerClient } from '../client.js';
 
 /**
- * Action-Allowlist des Agenten (Spezifikation: KEINE generische Remote-Shell).
+ * Action-Allowlist des Agenten. Freie Befehle gibt es nur über `command.run` und nur nach lokaler Freischaltung.
  * Nur Namen aus der zentralen Shared-Allowlist dürfen registriert werden.
  */
 export interface ActionContext {

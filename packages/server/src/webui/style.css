@@ -611,3 +611,10 @@ fieldset.stack { border: 1px solid var(--border); border-radius: var(--radius-md
 .rollout-step.failed { color: var(--danger); }
 .rollout-step.skipped, .rollout-step.pending { color: var(--muted, inherit); opacity: .8; }
 .rollout-step .muted { color: var(--muted); }
+
+/* Befehle auf einer Maschine */
+.shell-fields { display: grid; grid-template-columns: minmax(8rem, 12rem) minmax(12rem, 24rem); gap: var(--space-3); }
+@media (max-width: 600px) { .shell-fields { grid-template-columns: 1fr; } }
+.shell-output { max-height: 28rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.shell-cmd { white-space: pre-wrap; overflow-wrap: anywhere; }
+td .shell-cmd { display: block; min-width: 14rem; }

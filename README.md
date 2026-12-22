@@ -66,6 +66,7 @@ syncing source code through a file-sync service or a proprietary mechanism.
 - **Dashboard** as start page: projects (version, branch/commit, open tasks/issues), machines, backups and monitoring at a glance, with an attention list and deep links into every area
 - **Apps** per project (Android/iOS): all versions, builds, status and build location, maintained by hand or fetched read-only from Google Play / App Store Connect (automatic sync every 6 hours); current version shown in the project list and dashboard
 - **Monitoring** per project (websites/APIs, ports, services, machine, disk, patches, backups, integrations) with a green/yellow/red status and suggestions
+- **Run commands** on a machine from the browser (admins only): off by default, can only be enabled locally on the machine (`commands on`, optionally time-limited), password on every run, audited, never as root
 - **Remote desktop** in the browser (VNC via noVNC through an outbound agent tunnel; the agent can install a VNC server)
 - Install pending OS/app updates from a machine's Patches tab (never reboots) and a security-update alert in the top bar; installer script download per OS; agent autostart switch
 - Service connectors with vault-backed credentials (GitHub first)

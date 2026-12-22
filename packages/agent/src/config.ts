@@ -116,6 +116,11 @@ export function setActiveConfigPath(configPath: string): void {
   activeConfigPath = configPath;
 }
 
+/** Pfad der laufenden Konfiguration (sonst der Standardpfad). */
+export function activeConfigFile(): string {
+  return activeConfigPath ?? defaultConfigPath();
+}
+
 export function saveAgentConfig(
   config: AgentConfig,
   configPath = activeConfigPath ?? defaultConfigPath(),

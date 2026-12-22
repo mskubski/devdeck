@@ -36,6 +36,7 @@ export interface MachineRecord {
   autostart_json?: string | null;
   remote_json?: string | null;
   remote_secret_ref?: string | null;
+  commands_enabled?: number;
   agent_status: string;
   last_seen_at: string | null;
   token_hash: string | null;

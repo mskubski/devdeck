@@ -3,6 +3,7 @@ import { autostartSwitch, bindAutostart } from '../lib/autostart.js';
 import { $, $$, esc, badge, fmtDate, timeAgo, toast, formModal, confirmModal, closeModal, setModalError } from '../lib/ui.js';
 import { icon } from '../lib/icons.js';
 import { remoteTab } from './machineRemote.js';
+import { shellTab } from './machineShell.js';
 
 const PLATFORM = { win32: 'Windows', linux: 'Linux', darwin: 'macOS' };
 
@@ -429,6 +430,7 @@ const TABS = [
   { key: 'patches', label: 'Patches', render: patchesTab },
   { key: 'logs', label: 'Logs', render: logsTab },
   { key: 'remote', label: 'Remote', render: remoteTab },
+  { key: 'shell', label: 'Befehle', render: shellTab, adminOnly: true },
 ];
 
 export async function renderMachineDetail(el, idAndQuery, setBreadcrumb) {
@@ -455,7 +457,7 @@ export async function renderMachineDetail(el, idAndQuery, setBreadcrumb) {
       <div><span class="muted text-sm">Zuletzt gemeldet</span><div>${m.last_seen_at ? esc(timeAgo(m.last_seen_at)) : 'nie'}</div></div>
     </div>
     <div class="tabs" id="machine-tabs">
-      ${TABS.map((t) => `<button class="tab ${t.key === activeKey ? 'active' : ''}" data-tab="${t.key}">${esc(t.label)}</button>`).join('')}
+      ${TABS.filter((t) => !t.adminOnly || state.user.system_role === 'admin').map((t) => `<button class="tab ${t.key === activeKey ? 'active' : ''}" data-tab="${t.key}">${esc(t.label)}</button>`).join('')}
     </div>
     <div id="machine-tab-body"></div>`;
 

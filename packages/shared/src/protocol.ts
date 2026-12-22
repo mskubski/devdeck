@@ -1,6 +1,6 @@
 /** DevDeck – Agent-Protokoll: exakte Action-Allowlist und Kommando-Strukturen. */
 
-/** Die EINZIG erlaubten Agent-Aktionen. Keine generische Remote-Shell. */
+/** Die EINZIG erlaubten Agent-Aktionen. `command.run` (freier Befehl) verweigert der Agent, solange die Maschine nicht lokal freigeschaltet ist. */
 export const AGENT_ACTIONS = [
   'workspace.status',
   'workspace.sync',
@@ -28,10 +28,11 @@ export const AGENT_ACTIONS = [
   'remote.detect',
   'remote.install',
   'remote.open',
+  'command.run',
 ] as const;
 
 /** Aktuelle Agent-Version; ältere Agenten kennen neuere Aktionen nicht und gelten als veraltet. */
-export const CURRENT_AGENT_VERSION = '0.19.7';
+export const CURRENT_AGENT_VERSION = '0.20.0';
 
 function versionParts(v: string): number[] {
   return v.split('.').map((p) => Number.parseInt(p, 10) || 0);
@@ -72,6 +73,7 @@ export const MIN_AGENT_VERSION_FOR_ACTION: Partial<Record<string, string>> = {
   'remote.install': '0.19.0',
   'remote.open': '0.19.0',
   'workspace.push': '0.19.2',
+  'command.run': '0.20.0',
 };
 
 export function agentSupportsAction(version: string | null | undefined, action: string): boolean {
@@ -89,6 +91,35 @@ export function supportsSelfUpdate(version: string | null | undefined): boolean 
 /** Höchstzahl Updates je Installationsauftrag und erlaubtes Format einer Update-Kennung (kein Bindestrich am Anfang → keine Optionen). */
 export const MAX_PATCH_INSTALL_IDS = 100;
 export const PATCH_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9 ._:+@~/=()-]{0,119}$/;
+
+/** Grenzen für `command.run` (Server und Agent prüfen beide). */
+export const MAX_COMMAND_LENGTH = 4000;
+export const MAX_COMMAND_OUTPUT = 200_000;
+export const MAX_COMMAND_TIMEOUT_SECONDS = 30 * 60;
+
+export interface RemoteCommandResult {
+  /** null, wenn der Prozess durch ein Signal endete */
+  exit_code: number | null;
+  signal: string | null;
+  timed_out: boolean;
+  /** Ausgabe war länger als MAX_COMMAND_OUTPUT; es steht nur das Ende drin */
+  truncated: boolean;
+  output: string;
+  duration_ms: number;
+}
+
+/** Ein Eintrag im Tab „Befehle“ einer Maschine. */
+export interface RemoteCommandDto {
+  id: string;
+  command: string;
+  timeout_seconds: number;
+  status: AgentCommandStatus;
+  error: string | null;
+  requested_by: string | null;
+  created_at: string;
+  finished_at: string | null;
+  result: RemoteCommandResult | null;
+}
 
 export type AgentAction = (typeof AGENT_ACTIONS)[number];
 
@@ -150,6 +181,8 @@ export interface HeartbeatRequest {
   autostart?: import('./types.js').MachineAutostart;
   /** VNC-Zustand für den Remote-Tab (ab Agent 0.19.0, beim Start und danach stündlich) */
   remote?: import('./types.js').MachineRemote;
+  /** Ist die Maschine lokal für freie Befehle freigeschaltet? (ab Agent 0.20.0) */
+  remote_commands?: boolean;
   workspaces?: Array<{
     workspace_id?: string;
     project?: string;

@@ -83,11 +83,11 @@ export function startWorker(config: AgentConfig, options: { pollSeconds?: number
         const commands = await client.pollCommands(pollSeconds);
         for (const command of commands) {
           if (stopped) break;
-          // Große Kopien (Backup-Replikation) laufen nebenher, damit Status-Prüfungen und andere Aufträge nicht stundenlang warten
+          // Große Kopien (Backup-Replikation) und freie Befehle laufen nebenher, damit Status-Prüfungen und andere Aufträge nicht stundenlang warten
           const run = execute(command).catch((err) => {
             log.error(`Befehl ${command.id} unerwartet abgebrochen: ${err instanceof Error ? err.message : String(err)}`);
           });
-          if (command.action === 'backup.export' || command.action === 'backup.import') void run;
+          if (command.action === 'backup.export' || command.action === 'backup.import' || command.action === 'command.run') void run;
           else await run;
         }
       } catch (err) {

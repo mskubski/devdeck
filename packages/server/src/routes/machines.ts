@@ -77,6 +77,8 @@ function toMachineDto(row: MachineRecord, updates: Map<string, LastUpdate>): Mac
     remote: parseRemote(row.remote_json),
     agent_can_remote: agentSupportsAction(row.agent_version, 'remote.open'),
     remote_password_set: Boolean(row.remote_secret_ref),
+    agent_can_run_commands: agentSupportsAction(row.agent_version, 'command.run'),
+    commands_enabled: Boolean(row.commands_enabled),
   };
 }
 
@@ -99,7 +101,7 @@ function parseAutostart(json: string | null | undefined): MachineAutostart | nul
 }
 
 const MACHINE_COLUMNS = `id, owner_user_id, name, platform, agent_version, workspace_root, agent_commit, agent_node, agent_entry, agent_status,
-                         last_seen_at, token_hash, revoked_at, created_at, autostart_json, remote_json, remote_secret_ref`;
+                         last_seen_at, token_hash, revoked_at, created_at, autostart_json, remote_json, remote_secret_ref, commands_enabled`;
 
 /** Machine Registry: Enrollment-Tokens, Übersicht, Widerruf (Spezifikation §15). */
 export function machineRoutes(ctx: AppContext): Router {

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import { readOptIn } from './remoteCommands.js';
 import type { AgentConfig } from './config.js';
 import { getRunningHead } from './runtimeInfo.js';
 
@@ -193,6 +194,7 @@ export class ServerClient {
         ...(logs ? { logs } : {}),
         ...(autostart ? { autostart } : {}),
         ...(remote ? { remote } : {}),
+        remote_commands: readOptIn().enabled && process.getuid?.() !== 0,
         ...(probeResults?.length ? { probe_results: probeResults } : {}),
         // Diagnose: aus welchem Code/Ordner läuft dieser Agent? (hilft, wenn ein Update „nicht ankommt“)
         agent_commit: getRunningHead(),

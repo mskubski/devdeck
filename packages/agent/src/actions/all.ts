@@ -20,3 +20,4 @@ import './projectImport.js';
 import './backup.js';
 import './remote.js';
 import './workspacePush.js';
+import './commandRun.js';
