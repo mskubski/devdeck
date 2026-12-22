@@ -214,7 +214,8 @@ export function agentRoutes(ctx: AppContext): Router {
                                workspace_root = COALESCE(?, workspace_root),
                                agent_commit = COALESCE(?, agent_commit),
                                agent_node = COALESCE(?, agent_node),
-                               agent_entry = COALESCE(?, agent_entry)
+                               agent_entry = COALESCE(?, agent_entry),
+                               commands_enabled = ?
            WHERE id = ?`,
           now,
           agentVersion ?? null,
@@ -222,6 +223,7 @@ export function agentRoutes(ctx: AppContext): Router {
           optionalString(body, 'agent_commit', 60),
           optionalString(body, 'agent_node', 40),
           optionalString(body, 'agent_entry', 500),
+          body.remote_commands === true ? 1 : 0,
           machine.id,
         );
 
@@ -411,6 +413,13 @@ export function agentRoutes(ctx: AppContext): Router {
         } catch {
           /* Payload nicht lesbar */
         }
+      }
+      if (cmdRow?.action === 'command.run' && outcome.first) {
+        audit(db, {
+          actor_type: 'agent', actor_id: machine.id, actor_label: machine.name, action: 'machine.command.finish', machine_id: machine.id,
+          target_type: 'command', target_id: commandId, result: status === 'done' && resultData?.exit_code === 0 ? 'success' : 'failure',
+          detail: status === 'done' ? { exit_code: resultData?.exit_code ?? null, timed_out: resultData?.timed_out === true } : { error: clip(String(req.body?.error?.message ?? '')) },
+        });
       }
       if (status === 'done' && outcome.first) {
         const cmd = db.get<{ action: string }>('SELECT action FROM agent_commands WHERE id = ?', commandId);

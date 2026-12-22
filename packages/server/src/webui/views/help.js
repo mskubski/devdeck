@@ -15,7 +15,7 @@ export async function renderHelp(el) {
         <ul>
           <li><strong>DevDeck Server</strong> (diese Weboberfläche) – zentrale Datenbank, Rechte, Vault, Audit-Log.</li>
           <li><strong>DevDeck Agent</strong> – läuft auf jedem Entwicklungsrechner, führt ausschließlich fest
-            erlaubte Aktionen aus (kein generischer Remote-Zugriff).</li>
+            definierte Aktionen aus; freie Befehle nur, wenn du die Maschine lokal dafür freischaltest.</li>
           <li><strong>DevDeck CLI</strong> – geplante lokale Kommandozeile für Entwickler und Coding Agents
             (Claude Code, Codex). Noch nicht ausgeliefert.</li>
         </ul>`,
@@ -294,6 +294,16 @@ npm run build</pre>
         <p><strong>Sicherheitshinweis in der Kopfleiste:</strong> Gibt es auf einer Maschine, auf die du Zugriff hast, ausstehende <em>sicherheitsrelevante</em> Updates (kritisch oder Sicherheit), erscheint ganz oben ein Schild-Symbol mit der Anzahl der betroffenen Maschinen
         (rot, wenn kritische dabei sind). Ein Klick listet die Maschinen; ein Eintrag öffnet direkt deren Tab <em>Patches</em>. Die Anzeige verschwindet, sobald die Updates installiert sind.</p>
 
+        <h3>Befehle auf einer Maschine ausführen</h3>
+        <p>Der Tab <strong>Befehle</strong> auf der Detailseite einer Maschine (nur Admins, Agent ab 0.20.0) führt einen frei eingegebenen Befehl aus, z. B. <code>claude update &amp;&amp; claude --version</code>, und zeigt Ausgabe und Exit-Code. Schutz:</p>
+        <ul>
+          <li><strong>Lokal freischalten:</strong> Standard ist gesperrt. Nur auf der Maschine selbst, als Benutzer des Agents: <code>node packages/agent/dist/index.js commands on</code> (befristet: <code>--hours 8</code>; sperren: <code>commands off</code>, wirkt sofort). Der Server kann das nicht einschalten.</li>
+          <li><strong>Passwort bei jedem Befehl</strong>, mit Sperre nach mehreren Fehlversuchen.</li>
+          <li><strong>Audit-Log</strong> mit Befehl, Benutzer und Ergebnis, zusätzlich im lokalen Agent-Log. Daher keine Passwörter in Befehle schreiben. Die Ausgabe sehen nur Admins (wird nach 14 Tagen gelöscht).</li>
+          <li><strong>Grenzen:</strong> nie als root, ein Befehl gleichzeitig, Zeitlimit höchstens 30 Minuten, keine Eingaben (<code>sudo</code> mit Passwortabfrage geht nicht). Wird ein Befehl nicht binnen einer Minute abgeholt, verfällt er.</li>
+        </ul>
+        <p>Auf einer freigeschalteten Maschine kann jeder, der dein Admin-Passwort hat oder den DevDeck-Server übernimmt, alles tun, was der Agent-Benutzer darf. Ohne HTTPS kann außerdem jemand im selben Netz mitlesen oder Befehle einschleusen. Deshalb nur freischalten, wo es gebraucht wird.</p>
+
         <h3>Remote: Bildschirm der Maschine im Browser</h3>
         <p>Auf der Detailseite einer Maschine zeigt der Tab <strong>Remote</strong>, ob dort ein VNC-Server läuft (Port, Software, ob er nur lokal oder auch im Netzwerk erreichbar ist) und öffnet mit <strong>Verbinden</strong> den Bildschirm direkt in DevDeck – mit
         Strg+Alt+Entf, Einfügen aus der Zwischenablage und Vollbild. Der Agent baut die Verbindung <em>ausgehend</em> zum Server auf; es muss kein Port auf der Maschine freigegeben werden. Zugriff haben nur Besitzer und Admins, jede Sitzung steht im Audit-Log (nie die Inhalte).</p>
@@ -327,8 +337,7 @@ npm run build</pre>
             <td>Maschine nicht bereits widerrufen</td></tr>
         </tbody></table>
 
-        <p>Der DevDeck Agent führt danach ausschließlich diese fest definierten Aktionen aus – es gibt
-        <strong>keine generische Remote-Shell</strong>:</p>
+        <p>Der DevDeck Agent führt danach fest definierte Aktionen aus. <strong>Freie Befehle sind gesperrt</strong>, bis du die Maschine lokal freischaltest (siehe „Befehle auf einer Maschine ausführen“):</p>
         <ul>
           <li><code>workspace.status</code> / <code>workspace.sync</code> / <code>workspace.provision</code></li>
           <li><code>context.refresh</code> – erzeugt <code>.devdeck/*.md</code> aus der Datenbank</li>

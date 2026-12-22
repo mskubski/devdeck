@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { hostname } from 'node:os';
+import { hostname, userInfo } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
@@ -21,10 +21,11 @@ import { log, logFilePath } from './logger.js';
 import { installGracefulShutdown, installProcessGuards } from './processGuards.js';
 import { getAutostart, setAutostart, startInBackground } from './autostart.js';
 import './actions/all.js';
+import { optInFile, readOptIn, writeOptIn } from './remoteCommands.js';
 import { recordRunningHead } from './actions/agentUpdate.js';
 
 interface CliArgs {
-  command: 'start' | 'enroll' | 'status' | 'autostart' | 'start-background';
+  command: 'start' | 'enroll' | 'status' | 'autostart' | 'start-background' | 'commands';
   server?: string;
   token?: string;
   name?: string;
@@ -35,7 +36,7 @@ interface CliArgs {
 function parseArgs(argv: string[]): CliArgs {
   const args: CliArgs = { command: 'start', configPath: defaultConfigPath() };
   const [cmd, ...rest] = argv;
-  if (cmd === 'enroll' || cmd === 'status' || cmd === 'start' || cmd === 'autostart' || cmd === 'start-background') args.command = cmd;
+  if (cmd === 'enroll' || cmd === 'status' || cmd === 'start' || cmd === 'autostart' || cmd === 'start-background' || cmd === 'commands') args.command = cmd;
   for (let i = 0; i < rest.length; i += 1) {
     const key = rest[i];
     const value = rest[i + 1];
@@ -152,6 +153,32 @@ async function runStart(args: CliArgs): Promise<void> {
   });
 }
 
+/** devdeck-agent commands on|off|status – Freischaltung für freie Befehle aus DevDeck; bewusst nur hier, nie vom Server aus. */
+function runCommandsCli(args: CliArgs, argv: string[]): void {
+  const sub = argv[0];
+  const hoursAt = argv.indexOf('--hours');
+  const hours = hoursAt === -1 ? null : Number(argv[hoursAt + 1]);
+  if ((sub !== 'on' && sub !== 'off' && sub !== 'status') || (hours !== null && !(hours > 0 && hours <= 8760))) {
+    console.error('Aufruf: node packages/agent/dist/index.js commands <on [--hours N]|off|status>');
+    process.exitCode = 2;
+    return;
+  }
+  if (sub === 'on' && process.getuid?.() === 0) {
+    console.error('Nicht als root ausführen, sondern als der Benutzer, unter dem der Agent läuft (für root sind Befehle gesperrt).');
+    process.exitCode = 1;
+    return;
+  }
+  const file = optInFile(args.configPath);
+  const state = sub === 'status' ? readOptIn(file) : writeOptIn(sub === 'on', hours, file);
+  console.log(`Befehle aus DevDeck: ${state.enabled ? `freigeschaltet${state.expires_at ? ` bis ${new Date(state.expires_at).toLocaleString('de-DE')}` : ''}` : 'gesperrt'}`);
+  if (state.problem) console.log(state.problem);
+  if (sub === 'on' && state.enabled) {
+    console.log(`Admins deines DevDeck-Servers können jetzt beliebige Befehle als Benutzer „${userInfo().username}“ ausführen. Sperren: commands off`);
+    const url = loadAgentConfig(args.configPath)?.serverUrl;
+    if (url && insecureServerUrlProblem(url)) console.log(`Achtung: ${url} ist unverschlüsselt – wer im selben Netz mitliest, könnte Befehle einschleusen. Empfohlen: HTTPS.`);
+  }
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
   if (args.command === 'enroll') {
@@ -169,6 +196,10 @@ async function main(): Promise<void> {
     const state = sub === 'status' ? await getAutostart() : await setAutostart(sub === 'on');
     console.log(`Autostart: ${state.enabled ? 'eingeschaltet' : 'ausgeschaltet'} (${state.method})`);
     if (state.detail) console.log(state.detail);
+    return;
+  }
+  if (args.command === 'commands') {
+    runCommandsCli(args, process.argv.slice(3));
     return;
   }
   if (args.command === 'start-background') {

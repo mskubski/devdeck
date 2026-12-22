@@ -131,6 +131,10 @@ export interface MachineDto {
   agent_can_remote: boolean;
   /** Ist ein VNC-Passwort verschlüsselt hinterlegt? (Der Wert selbst wird nie angezeigt.) */
   remote_password_set: boolean;
+  /** Agent kennt freie Befehle (`command.run`, ≥ 0.20.0) */
+  agent_can_run_commands: boolean;
+  /** Maschine ist lokal für freie Befehle freigeschaltet (vom Agent gemeldet) */
+  commands_enabled: boolean;
 }
 
 /** Fernzugriff per VNC: was läuft auf der Maschine, und was kann der Agent einrichten. */

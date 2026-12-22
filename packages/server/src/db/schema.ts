@@ -673,6 +673,10 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX idx_rollouts_project ON rollouts(project_id, created_at);
   `,
+  // v29: Maschine lokal für freie Befehle freigeschaltet (nur gemeldeter Zustand; entscheidend ist der Agent)
+  `
+  ALTER TABLE machines ADD COLUMN commands_enabled INTEGER NOT NULL DEFAULT 0;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

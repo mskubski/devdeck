@@ -2,6 +2,9 @@
 
 ## Unreleased - 2026-10-23
 
+### Added
+- **Befehle auf Maschinen ausführen** (Agent 0.20.0, Migration v29): Neuer Tab „Befehle“ auf der Maschinen-Detailseite (nur Admins) führt einen freien Befehl aus und zeigt Ausgabe, Exit-Code und Verlauf. Standardmäßig gesperrt: Die Freischaltung geht nur lokal auf der Maschine (`commands on`, optional befristet mit `--hours N`; `commands off` wirkt sofort), der Server kann sie nicht setzen. Jeder Lauf verlangt das eigene Passwort (Sperre nach Fehlversuchen) und steht im Audit-Log und im lokalen Agent-Log. Nie als root, ein Befehl gleichzeitig, Zeitlimit höchstens 30 Minuten, Umgebung ohne Zugangsdaten.
+
 ### Changed
 - „Ausrollen“: Fehlt der GitHub-Konnektor, nennt die Meldung jetzt das Projekt und die dort vorhandenen Konnektoren (ein Konnektor eines anderen Projekts zählt nicht).
 
