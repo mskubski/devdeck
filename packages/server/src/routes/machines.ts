@@ -35,13 +35,17 @@ function lastUpdates(db: Database, ids: string[]): Map<string, LastUpdate> {
   return map;
 }
 
-/** Update lief „erfolgreich“, der Agent meldet aber noch eine ältere Version als die gebaute → Hinweis für die UI. */
+/** Update lief „erfolgreich“, der Agent meldet sich danach aber nicht mehr oder mit einer älteren Version als der gebauten → Hinweis für die UI. */
 function updateWarning(last: LastUpdate | undefined, row: MachineRecord): string | null {
   if (!last?.finished_at || !last.result_json || !row.agent_version) return null;
   // Dem Agenten etwas Zeit für den Neustart lassen
   if (Date.now() - Date.parse(last.finished_at) < 3 * 60_000) return null;
   try {
     const r = JSON.parse(last.result_json) as { new_version?: string; restarting?: boolean };
+    if (r.restarting && row.agent_status !== 'online' && (!row.last_seen_at || Date.parse(row.last_seen_at) < Date.parse(last.finished_at) + 60_000)) {
+      return `Der Agent hat das letzte Update${r.new_version ? ` auf Version ${r.new_version}` : ''} eingespielt, sich seit dem Neustart aber nicht mehr gemeldet. Angezeigt wird deshalb noch der alte Stand. ` +
+        'Bitte ihn auf der Maschine einmal starten – die Befehle stehen in der Hilfe unter „Maschinen & Agent“.';
+    }
     if (r.restarting && r.new_version && compareVersions(row.agent_version, r.new_version) < 0) {
       return `Das letzte Update hat Version ${r.new_version} gebaut, der Agent läuft aber noch mit ${row.agent_version}. ` +
         'Vermutlich läuft er aus einem anderen Ordner, ein zweiter/älterer Agent-Prozess ist aktiv oder er wurde nicht neu gestartet – ' +

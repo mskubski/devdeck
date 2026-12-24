@@ -77,9 +77,11 @@ export async function recordRunningHead(): Promise<void> {
 }
 
 /** Nach dem Ergebnis-Report neu starten (systemd startet bei Exit-Code ≠ 0, sonst Selbst-Respawn). */
-function scheduleRestart(): void {
+export function scheduleRestart(): NodeJS.Timeout {
   markRestarting();
-  setTimeout(() => {
+  // Kein unref: Ab hier holt der Worker nichts mehr ab. Hielte der Timer den Prozess nicht offen, endete er mit Code 0,
+  // bevor er den Nachfolger startet – und der Agent bliebe offline.
+  return setTimeout(() => {
     log.info('Neustart nach Update …');
     if (process.env.INVOCATION_ID) {
       process.exit(75);
@@ -92,7 +94,7 @@ function scheduleRestart(): void {
     });
     child.unref();
     process.exit(0);
-  }, 1500).unref?.();
+  }, 1500);
 }
 
 /**

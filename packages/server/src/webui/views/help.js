@@ -374,6 +374,9 @@ npm run build</pre>
         parallel; der Agent läuft aus einem <em>anderen Ordner</em> als dem aktualisierten; er wird von einem Prozess-Manager/Container gestartet, der alten Code festhält. Prüfen auf der Maschine:
         <code>ps -eo pid,lstart,cmd | grep "[a]gent/dist"</code> (Linux) bzw. Task-Manager (Windows) – es sollte genau <em>einen</em> Agent-Prozess geben; danach ihn einmal sauber neu starten.
         Hängende Aufträge („running“) werden nach 30 Minuten automatisch als fehlgeschlagen abgeschlossen.</p>
+        <p><strong>Nach dem Update offline?</strong> Die Agent-Versionen 0.20.2 und 0.21.0 beendeten sich nach einem Update, ohne neu zu starten (behoben ab 0.23.1). Der neue Stand ist dann schon eingespielt,
+        der Agent muss nur einmal gestartet werden. Linux mit Dienst: <code>systemctl --user start devdeck-agent</code>. Sonst im DevDeck-Ordner: <code>node packages/agent/dist/index.js start-background</code>
+        (Windows mit Autostart: ab- und wieder anmelden genügt).</p>
         <p><strong>Empfohlen unter Linux:</strong> den Agent als systemd-Dienst betreiben – dann gibt es genau einen Prozess und er startet nach jedem Update zuverlässig mit dem neuen Code:
         im DevDeck-Ordner <code>git pull --ff-only &amp;&amp; deploy/install-agent-service.sh --replace</code> (installiert nur den Agenten, nicht den Server; <code>--replace</code> beendet von Hand gestartete Agent-Prozesse;
         für Start ohne Login einmalig <code>sudo loginctl enable-linger $USER</code>).</p>`,

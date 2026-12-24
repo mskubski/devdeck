@@ -13,6 +13,7 @@
 - **Live-Status für Claude Code** (Agent 0.22.0, Migration v31): Dashboard und Tab „Sessions“ zeigen, ob Claude arbeitet, auf dich wartet oder bereit ist. Eingerichtet beim nächsten Sync über Hooks in `.claude/settings.local.json` des Workspaces (vorhandene Einträge bleiben, die Datei wird nie eingecheckt). Übertragen werden nur Kennung und Zustand, nie Inhalte. Abschaltbar je Projekt unter „Bearbeiten“.
 
 ### Fixed
+- **Agent nach dem Update offline** (Agent 0.23.1): Agents mit 0.20.2 oder 0.21.0 beendeten sich nach dem Update, ohne neu zu starten; DevDeck zeigte weiter die alte Version. Betroffene Agents einmal von Hand starten. DevDeck sagt jetzt auch, wenn sich ein Agent nach dem Update nicht mehr meldet.
 - Auf dem Handy war der Abmelde-Knopf aus dem Bild geschoben; lange Projektnamen werden in der Kopfzeile gekürzt.
 - DevDeck CLI unter Windows: `devdeck claude`/`codex` und `devdeck env run -- npm …` starten auch Programme, die npm als `.cmd` anlegt.
 - Autostart unter Windows: klappt auch in frischen Benutzerprofilen und bei Pfaden mit Leerzeichen (bei Leerzeichen den Schalter einmal aus- und wieder einschalten).
