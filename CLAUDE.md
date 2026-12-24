@@ -23,7 +23,6 @@ das Server-Update bricht bei lokalen Änderungen an versionierten Dateien absich
 
 ## Weitere Regeln
 
-- Änderungen am Agent brauchen eine neue `CURRENT_AGENT_VERSION` (`packages/shared/src/protocol.ts`): GitHub baut die Installationspakete je Version nur einmal, sonst kommen sie bei so installierten Agents nie an.
 - Ändern sich Datenbank, Hosting/Deployment oder externe Dienste von DevDeck, `.devdeck/architecture.yaml` (Architektur-Karte) im selben Commit anpassen; keine Geheimnisse hineinschreiben.
 - Nutzersichtbare Änderungen in `CHANGELOG.md` festhalten; Doku (README, `docs/ANLEITUNG.md`, Hilfe-Seite) bei Funktionsänderungen mitziehen.
 - Keine Secrets committen (`.env`, `data/`, `agent.json`, Vault-Key).
