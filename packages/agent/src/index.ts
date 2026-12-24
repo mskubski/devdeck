@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
 import { hostname, userInfo } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -23,20 +24,23 @@ import { getAutostart, setAutostart, startInBackground } from './autostart.js';
 import './actions/all.js';
 import { optInFile, readOptIn, writeOptIn } from './remoteCommands.js';
 import { recordRunningHead } from './actions/agentUpdate.js';
+import { cleanupPackageUpdate } from './packageInstall.js';
+import { parseAnswers, runSetup, stopRunningAgent } from './setup.js';
 
 interface CliArgs {
-  command: 'start' | 'enroll' | 'status' | 'autostart' | 'start-background' | 'commands';
+  command: 'start' | 'enroll' | 'status' | 'autostart' | 'start-background' | 'commands' | 'setup' | 'stop';
   server?: string;
   token?: string;
   name?: string;
   workspaceRoot?: string;
   configPath: string;
+  answers?: string;
 }
 
 function parseArgs(argv: string[]): CliArgs {
   const args: CliArgs = { command: 'start', configPath: defaultConfigPath() };
   const [cmd, ...rest] = argv;
-  if (cmd === 'enroll' || cmd === 'status' || cmd === 'start' || cmd === 'autostart' || cmd === 'start-background' || cmd === 'commands') args.command = cmd;
+  if (cmd === 'enroll' || cmd === 'status' || cmd === 'start' || cmd === 'autostart' || cmd === 'start-background' || cmd === 'commands' || cmd === 'setup' || cmd === 'stop') args.command = cmd;
   for (let i = 0; i < rest.length; i += 1) {
     const key = rest[i];
     const value = rest[i + 1];
@@ -51,6 +55,9 @@ function parseArgs(argv: string[]): CliArgs {
       i += 1;
     } else if (key === '--workspace-root' && value) {
       args.workspaceRoot = value;
+      i += 1;
+    } else if (key === '--answers' && value) {
+      args.answers = value;
       i += 1;
     } else if (key === '--config' && value) {
       args.configPath = value;
@@ -134,7 +141,9 @@ async function runStart(args: CliArgs): Promise<void> {
   installProcessGuards();
 
   await recordRunningHead();
-  const local = startLocalApi(config);
+  cleanupPackageUpdate();
+  let shutdown: (() => Promise<void>) | null = null;
+  const local = startLocalApi(config, () => void shutdown?.());
   await local.listen();
   const heartbeat = startHeartbeat(config);
   const worker = startWorker(config);
@@ -146,7 +155,7 @@ async function runStart(args: CliArgs): Promise<void> {
       `Log: ${logFilePath()}`,
   );
 
-  installGracefulShutdown(async () => {
+  shutdown = installGracefulShutdown(async () => {
     heartbeat.stop();
     worker.stop();
     scanner.stop();
@@ -197,6 +206,28 @@ async function main(): Promise<void> {
     const state = sub === 'status' ? await getAutostart() : await setAutostart(sub === 'on');
     console.log(`Autostart: ${state.enabled ? 'eingeschaltet' : 'ausgeschaltet'} (${state.method})`);
     if (state.detail) console.log(state.detail);
+    return;
+  }
+  if (args.command === 'setup') {
+    // Aufruf durch Setup.exe/.pkg. Die Antwortdatei enthält das einmalige Token und wird sofort gelöscht; das Ergebnis steht daneben.
+    let text = '';
+    if (args.answers) {
+      text = fs.readFileSync(args.answers, 'utf8');
+      fs.rmSync(args.answers, { force: true });
+    }
+    let message: string;
+    try {
+      message = await runSetup(parseAnswers(text), args.configPath);
+    } catch (err) {
+      message = err instanceof Error ? err.message : String(err);
+      process.exitCode = 1;
+    }
+    if (args.answers) fs.writeFileSync(`${args.answers}.result`, message);
+    console.log(message);
+    return;
+  }
+  if (args.command === 'stop') {
+    console.log((await stopRunningAgent(loadAgentConfig(args.configPath))) ? 'Agent beendet' : 'Es läuft kein Agent');
     return;
   }
   if (args.command === 'commands') {

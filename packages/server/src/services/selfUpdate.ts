@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
-import { AppError, supportsSelfUpdate } from '@devdeck/shared';
+import { AppError, CURRENT_AGENT_VERSION, supportsSelfUpdate } from '@devdeck/shared';
 import type { AppContext } from '../context.js';
 import { audit } from './audit.js';
 import { createSystemBackup } from './backups.js';
@@ -179,7 +179,7 @@ export function queueAgentUpdates(ctx: AppContext, actor: UpdateActor): string {
       skipped.push(m.name);
       continue;
     }
-    enqueueCommand(ctx.db, { machineId: m.id, action: 'agent.update', payload: {}, requestedBy: actor.id, ttlSeconds: 900 });
+    enqueueCommand(ctx.db, { machineId: m.id, action: 'agent.update', payload: { server_version: CURRENT_AGENT_VERSION }, requestedBy: actor.id, ttlSeconds: 900 });
     queued++;
   }
   audit(ctx.db, {

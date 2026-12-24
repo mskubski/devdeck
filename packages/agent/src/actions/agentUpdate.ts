@@ -2,7 +2,7 @@ import { execFile, spawn } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { AppError } from '@devdeck/shared';
+import { AppError, compareVersions } from '@devdeck/shared';
 import { registerAction } from './index.js';
 import { git } from '../git.js';
 import { changedTrackedFiles, fastForwardToTarget, rollbackMove, updateBranch } from '../updateGit.js';
@@ -11,6 +11,7 @@ import { planUpdate } from '../updatePlan.js';
 import { AGENT_VERSION } from '../config.js';
 import { getRunningHead, setRunningHead } from '../runtimeInfo.js';
 import { installEnv, sanitizedEnv } from '../commandPolicy.js';
+import { installRoot, readInstallInfo, updatePackage } from '../packageInstall.js';
 import { activeJobLabels, markRestarting, waitForIdle } from '../jobs.js';
 
 const exec = promisify(execFile);
@@ -62,6 +63,11 @@ async function smokeTest(root: string): Promise<{ version: string; node: string 
 
 /** Beim Agent-Start aufrufen: merkt sich den Commit, aus dem der laufende Code stammt. */
 export async function recordRunningHead(): Promise<void> {
+  const info = readInstallInfo();
+  if (info) {
+    setRunningHead(info.commit);
+    return;
+  }
   try {
     const r = await git(repoRoot(), ['rev-parse', '--short', 'HEAD']);
     if (r.code === 0) setRunningHead(r.stdout.trim());
@@ -94,10 +100,24 @@ function scheduleRestart(): void {
  * (nie reset/stash), npm install, Build, danach Neustart. Wartet vorher auf laufende Backups, Kopien und Befehle
  * (währenddessen nimmt der Worker nichts Neues an), damit der Neustart sie nicht abbricht.
  */
-registerAction('agent.update', async () => {
+registerAction('agent.update', async (ctx) => {
   const busy = activeJobLabels();
   if (busy.length > 0) log.info(`Update wartet, bis fertig ist: ${busy.join(', ')}`);
   await waitForIdle(IDLE_WAIT_MS);
+  if (readInstallInfo()) {
+    // Installation per Setup.exe/.pkg: kein Git-Repository, Updates kommen als geprüftes Paket aus den GitHub Releases
+    const done = await updatePackage({ root: installRoot(), current: AGENT_VERSION });
+    if (!done) {
+      const wanted = ctx.payload.server_version;
+      if (typeof wanted === 'string' && compareVersions(wanted, AGENT_VERSION) > 0) {
+        throw new AppError('CONFLICT', `Das Paket für Agent ${wanted} ist noch nicht veröffentlicht (GitHub baut es nach jeder neuen Version, das dauert etwa 10 Minuten). Bitte später erneut versuchen.`);
+      }
+      return { from: AGENT_VERSION, to: AGENT_VERSION, restarting: false, up_to_date: true };
+    }
+    log.info(`Update ${AGENT_VERSION} -> ${done.version} (Paket) abgeschlossen, Neustart`);
+    scheduleRestart();
+    return { from: AGENT_VERSION, to: done.version, restarting: true, new_version: done.version, running_version: AGENT_VERSION, node: process.version, entry: process.argv[1] ?? '', restart_mode: 'Neustart als neuer Prozess' };
+  }
   const root = repoRoot();
   let changed = await changedTrackedFiles(root);
   // package-lock.json wird von npm gelegentlich umgeschrieben und ist nie von Hand geändert → zurücksetzen statt blockieren

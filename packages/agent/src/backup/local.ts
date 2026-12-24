@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AppError } from '@devdeck/shared';
 import { ALWAYS_EXCLUDED, run } from './fsutil.js';
+import { tarProgram } from '../tar.js';
 
 /** SQLite-Datei konsistent sichern (VACUUM INTO, auch bei laufender Anwendung); ohne node:sqlite als Dateikopie. */
 export async function backupSqlite(source: string, dest: string): Promise<number> {
@@ -35,7 +36,7 @@ export async function backupDirectory(source: string, dest: string, extraExclude
   }
   fs.mkdirSync(path.dirname(dest), { recursive: true });
   const excludes = [...ALWAYS_EXCLUDED, ...extraExclude].flatMap((p) => ['--exclude', p]);
-  await run('tar', ['-czf', dest, ...excludes, '-C', path.dirname(source), path.basename(source)]);
+  await run(tarProgram(), ['-czf', dest, ...excludes, '-C', path.dirname(source), path.basename(source)]);
   return fs.statSync(dest).size;
 }
 
@@ -111,8 +112,8 @@ export function validateTarMembers(names: string[], types: string[], base: strin
 
 async function listTarMembers(bundleFile: string): Promise<{ names: string[]; types: string[] }> {
   const big = 512 * 1024 * 1024;
-  const names = (await run('tar', ['-tzf', bundleFile], { maxBuffer: big, timeoutMs: 600_000 })).stdout.split(/\r?\n/).filter((l) => l !== '');
-  const types = (await run('tar', ['-tvzf', bundleFile], { maxBuffer: big, timeoutMs: 600_000 })).stdout
+  const names = (await run(tarProgram(), ['-tzf', bundleFile], { maxBuffer: big, timeoutMs: 600_000 })).stdout.split(/\r?\n/).filter((l) => l !== '');
+  const types = (await run(tarProgram(), ['-tvzf', bundleFile], { maxBuffer: big, timeoutMs: 600_000 })).stdout
     .split(/\r?\n/)
     .filter((l) => l !== '')
     .map((l) => l[0]!);
@@ -129,7 +130,7 @@ export async function restoreDirectory(bundleFile: string, target: string, preDi
   const hadTarget = fs.existsSync(target);
   if (hadTarget) fs.renameSync(target, aside);
   try {
-    await run('tar', ['-xzf', bundleFile, '--no-same-owner', '-C', path.dirname(target)]);
+    await run(tarProgram(), ['-xzf', bundleFile, '--no-same-owner', '-C', path.dirname(target)]);
   } catch (err) {
     // Zustand vor dem Restore wiederherstellen
     fs.rmSync(target, { recursive: true, force: true });

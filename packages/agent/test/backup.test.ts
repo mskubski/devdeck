@@ -1,3 +1,4 @@
+import { tarProgram } from '../src/tar.js';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
@@ -77,7 +78,7 @@ describe('Backup: Ordner und SQLite sichern', () => {
   it('nimmt .env-Dateien nicht ins Archiv auf', async () => {
     const { bundle } = await createBackup(options([{ id: 'uploads', kind: 'files', label: 'U', enabled: true, config: { path: path.join(workspace, 'uploads') } }]), reporter());
     const { execFileSync } = await import('node:child_process');
-    const listing = execFileSync('tar', ['-tzf', path.join(target, bundle.name, 'files', 'uploads.tar.gz')], { encoding: 'utf8' });
+    const listing = execFileSync(tarProgram(), ['-tzf', path.join(target, bundle.name, 'files', 'uploads.tar.gz')], { encoding: 'utf8' });
     expect(listing).toContain('uploads/a.txt');
     expect(listing).toContain('uploads/sub/b.txt');
     expect(listing).not.toContain('.env');

@@ -12,7 +12,7 @@ const exec = promisify(execFile);
 const RUN_NAME = 'DevDeckAgent';
 const UNIT_NAME = 'devdeck-agent.service';
 const LAUNCHD_LABEL = 'de.devdeck.agent';
-const WIN_RUN_KEY = 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+const WIN_RUN_KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
 
 /** Repo-Root der laufenden Agent-Installation (packages/agent/dist → Repo). */
 function repoRoot(): string {
@@ -131,32 +131,31 @@ async function macSet(env: AutostartEnv, enabled: boolean): Promise<void> {
 
 // ---------- Windows (Run-Schlüssel des Benutzers, kein Administrator nötig) ----------
 
-/** Befehl im Run-Schlüssel: startet den Agent ohne sichtbares Konsolenfenster. */
+/** Befehl im Run-Schlüssel: startet den Agent ohne sichtbares Konsolenfenster. Start-Process setzt selbst keine Anführungszeichen (Pfade mit Leerzeichen). */
 export function buildWindowsRunValue(node: string, entry: string, root: string): string {
-  return `powershell.exe -NoProfile -WindowStyle Hidden -Command "Start-Process -WindowStyle Hidden -FilePath '${node}' -ArgumentList '${entry}','start' -WorkingDirectory '${root}'"`;
+  return `powershell.exe -NoProfile -WindowStyle Hidden -Command "Start-Process -WindowStyle Hidden -FilePath '${node}' -ArgumentList '\\"${entry}\\"','start' -WorkingDirectory '${root}'"`;
 }
 
-async function powershell(env: AutostartEnv, script: string): Promise<{ code: number; stdout: string }> {
-  const encoded = Buffer.from(script, 'utf16le').toString('base64');
-  return env.run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded]);
-}
+/** reg.exe statt PowerShell: legt einen fehlenden Schlüssel selbst an und hängt nicht von Modulpfaden ab. */
+const reg = (env: AutostartEnv, args: string[]): Promise<{ code: number; stdout: string }> =>
+  env.run(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'reg.exe'), args);
 
 async function windowsState(env: AutostartEnv): Promise<MachineAutostart> {
-  const r = await powershell(env, `$v = (Get-ItemProperty -Path '${WIN_RUN_KEY}' -Name '${RUN_NAME}' -ErrorAction SilentlyContinue).${RUN_NAME}; if ($v) { 'enabled' } else { 'disabled' }`);
-  return { enabled: r.stdout.trim() === 'enabled', method: 'Windows-Autostart (Anmeldung des Benutzers)', detail: null };
+  const r = await reg(env, ['query', WIN_RUN_KEY, '/v', RUN_NAME]);
+  return { enabled: r.code === 0, method: 'Windows-Autostart (Anmeldung des Benutzers)', detail: null };
 }
 
 async function windowsSet(env: AutostartEnv, enabled: boolean): Promise<void> {
-  let script: string;
   if (enabled) {
     for (const p of [env.node, entryOf(env), env.root]) assertSafePath(p);
-    const value = buildWindowsRunValue(env.node, entryOf(env), env.root).replace(/'/g, "''");
-    script = `Set-ItemProperty -Path '${WIN_RUN_KEY}' -Name '${RUN_NAME}' -Value '${value}'`;
+    const value = buildWindowsRunValue(env.node, entryOf(env), env.root);
+    const r = await reg(env, ['add', WIN_RUN_KEY, '/v', RUN_NAME, '/t', 'REG_SZ', '/d', value, '/f']);
+    if (r.code === 0) return;
   } else {
-    script = `Remove-ItemProperty -Path '${WIN_RUN_KEY}' -Name '${RUN_NAME}' -ErrorAction SilentlyContinue`;
+    await reg(env, ['delete', WIN_RUN_KEY, '/v', RUN_NAME, '/f']); // Fehler auch, wenn es keinen Eintrag gibt
+    if (!(await windowsState(env)).enabled) return;
   }
-  const r = await powershell(env, script);
-  if (r.code !== 0) throw new AppError('INTERNAL', 'Der Autostart-Eintrag konnte in der Windows-Registrierung nicht geändert werden');
+  throw new AppError('INTERNAL', 'Der Autostart-Eintrag konnte in der Windows-Registrierung nicht geändert werden');
 }
 
 // ---------- Agent im Hintergrund starten (für die Installation) ----------

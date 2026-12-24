@@ -257,6 +257,25 @@ export function installScript(os, raw) {
   return { filename: 'install-devdeck-agent.sh', content: unixScript(os, o), mime: 'text/x-shellscript' };
 }
 
+// ───────────────────────────── Installationsprogramm ─────────────────────────────
+
+const RELEASE = 'https://github.com/mskubski/devdeck/releases/latest/download';
+
+/** Fertige Installationsprogramme mit eigenem Node.js; für Linux gibt es keins. */
+export function installerDownloads(os) {
+  if (os === 'windows') return [{ label: 'Setup.exe herunterladen', url: `${RELEASE}/DevDeck-Agent-Setup.exe` }];
+  if (os === 'macos') {
+    return [
+      { label: 'Für Apple-Chip (M1 und neuer)', url: `${RELEASE}/DevDeck-Agent-macOS-arm64.pkg` },
+      { label: 'Für Intel-Chip', url: `${RELEASE}/DevDeck-Agent-macOS-x64.pkg` },
+    ];
+  }
+  return [];
+}
+
+/** Einrichtungscode für das Installationsprogramm: Server-Adresse und einmaliges Token in einer Zeile. */
+export const setupCode = ({ server, token }) => `${server.replace(/\/+$/, '')}#${token}`;
+
 /** Vorbelegung der Betriebssystem-Auswahl nach dem Browser. */
 export function guessOs(platformString = '') {
   const p = String(platformString).toLowerCase();

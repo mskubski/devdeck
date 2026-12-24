@@ -1,0 +1,9 @@
+#!/bin/bash
+# Schon angemeldet: nur neu starten. Sonst die Einrichtung in eigenen Fenstern öffnen (blockiert das Installationsprogramm nicht).
+ROOT="$HOME/Library/DevDeckAgent"
+if grep -q '"machineToken": "' "$HOME/.devdeck/agent.json" 2>/dev/null; then
+  "$ROOT/node" "$ROOT/packages/agent/dist/index.js" setup || true
+else
+  nohup /bin/bash "$ROOT/einrichten.command" >/dev/null 2>&1 &
+fi
+exit 0

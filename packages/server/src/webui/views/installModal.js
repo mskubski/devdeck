@@ -1,6 +1,6 @@
 import { esc, openModal, closeModal, toast, $, $$ } from '../lib/ui.js';
 import { icon } from '../lib/icons.js';
-import { OS_LIST, DEFAULT_BRANCH, DEFAULT_REPO, defaultsFor, guessOs, installCommands, installScript, validateInstall } from '../lib/installScripts.js';
+import { OS_LIST, DEFAULT_BRANCH, DEFAULT_REPO, defaultsFor, guessOs, installCommands, installerDownloads, installScript, setupCode, validateInstall } from '../lib/installScripts.js';
 
 /** Nach dem Erzeugen eines Enrollment-Tokens: Betriebssystem wählen, Skript herunterladen oder Befehle kopieren. */
 export function showInstallModal(token) {
@@ -9,11 +9,20 @@ export function showInstallModal(token) {
 
   openModal(`
     <h2>Agent auf einer Maschine installieren</h2>
-    <p class="muted text-sm">Das Token wird nur einmal angezeigt und läuft ab. Wähle das Betriebssystem der neuen Maschine: Das <strong>Skript</strong> fragt Installationsordner, Workspace-Root, Maschinenname und Autostart ab und erledigt alles bis zum laufenden Agent.
-    Oder du kopierst die <strong>Befehle</strong> und führst sie selbst aus.</p>
+    <p class="muted text-sm">Das Token wird nur einmal angezeigt und läuft ab. Wähle das Betriebssystem der neuen Maschine.</p>
     <div class="seg" id="inst-os" role="tablist" aria-label="Betriebssystem">
       ${OS_LIST.map((o) => `<button type="button" class="seg-btn" role="tab" data-os="${o.key}">${esc(o.label)}</button>`).join('')}
     </div>
+    <div id="inst-pkg" class="stack">
+      <h3>Installationsprogramm</h3>
+      <p class="muted text-sm">Bringt alles mit, braucht keine Administratorrechte und fragt beim Installieren nach diesem Code:</p>
+      <div class="row" style="gap:var(--space-2)"><input id="inst-code" class="mono" readonly aria-label="Einrichtungscode" style="flex:1;min-width:0" /><button class="btn ghost sm" id="inst-code-copy" type="button">${icon('copy', { size: 16 })}<span>Kopieren</span></button></div>
+      <div class="row" style="gap:var(--space-2);flex-wrap:wrap" id="inst-pkg-links"></div>
+      <p class="muted text-sm" id="inst-pkg-hint"></p>
+    </div>
+    <details id="inst-manual">
+    <summary>Mit Skript oder Befehlen installieren (aus dem Git-Repository)</summary>
+    <p class="muted text-sm">Das <strong>Skript</strong> fragt Installationsordner, Workspace-Root, Maschinenname und Autostart ab und erledigt alles bis zum laufenden Agent. Oder du kopierst die <strong>Befehle</strong> und führst sie selbst aus.</p>
     <div class="inst-grid">
       <label>Installationsordner <input id="inst-path" autocomplete="off" /></label>
       <label>Workspace-Root <input id="inst-ws" autocomplete="off" /></label>
@@ -34,6 +43,7 @@ export function showInstallModal(token) {
         <label>Branch <input id="inst-branch" autocomplete="off" /></label>
       </div>
     </details>
+    </details>
     <div class="modal-actions"><button class="btn ghost" id="inst-close" type="button">Schließen</button></div>`, (root) => {
     const q = (sel) => root.querySelector(sel);
     const sync = () => {
@@ -42,6 +52,13 @@ export function showInstallModal(token) {
         b.classList.toggle('active', on);
         b.setAttribute('aria-selected', String(on));
       }
+      const packages = installerDownloads(form.os);
+      q('#inst-pkg').classList.toggle('hidden', packages.length === 0);
+      q('#inst-pkg-links').innerHTML = packages.map((p) => `<a class="btn" href="${esc(p.url)}" target="_blank" rel="noopener">${icon('download', { size: 16 })}<span>${esc(p.label)}</span></a>`).join('');
+      q('#inst-pkg-hint').textContent = form.os === 'windows'
+        ? 'Das Programm ist nicht mit einem gekauften Zertifikat signiert. Meldet Windows „Der Computer wurde durch Windows geschützt“: Weitere Informationen → Trotzdem ausführen.'
+        : 'Das Programm ist nicht mit einem gekauften Zertifikat signiert. Blockiert macOS das Öffnen: Systemeinstellungen → Datenschutz & Sicherheit → „Dennoch öffnen“. Welcher Chip verbaut ist, steht unter Apfel-Menü → Über diesen Mac.';
+      if (packages.length === 0) q('#inst-manual').open = true;
       const d = defaultsFor(form.os);
       q('#inst-path').placeholder = d.install.replace('$HOME', form.os === 'windows' ? '%USERPROFILE%' : '~');
       q('#inst-ws').placeholder = d.workspace.replace('$HOME', form.os === 'windows' ? '%USERPROFILE%' : '~');
@@ -63,6 +80,14 @@ export function showInstallModal(token) {
     q('#inst-branch').value = form.branch;
     q('#inst-repo').addEventListener('input', (e) => { form.repo = e.target.value.trim() || DEFAULT_REPO; sync(); });
     q('#inst-branch').addEventListener('input', (e) => { form.branch = e.target.value.trim() || DEFAULT_BRANCH; sync(); });
+    q('#inst-code').value = setupCode(current());
+    q('#inst-code').addEventListener('focus', (e) => e.target.select());
+    q('#inst-code-copy').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(q('#inst-code').value);
+        toast('Einrichtungscode kopiert', 'success');
+      } catch { q('#inst-code').select(); toast('Kopieren nicht möglich – der Code ist markiert, bitte Strg+C drücken', 'info'); }
+    });
     q('#inst-copy').addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(installCommands(form.os, current()));

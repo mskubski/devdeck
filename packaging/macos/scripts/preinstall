@@ -1,0 +1,8 @@
+#!/bin/bash
+# Laufenden Agent beenden (bricht ab, solange er arbeitet) und alte Programmdateien entfernen
+ROOT="$HOME/Library/DevDeckAgent"
+if [ -x "$ROOT/node" ] && [ -f "$ROOT/packages/agent/dist/index.js" ]; then
+  "$ROOT/node" "$ROOT/packages/agent/dist/index.js" stop || exit 1
+  rm -rf "$ROOT/packages" "$ROOT/node_modules" "$ROOT/.update"
+fi
+exit 0

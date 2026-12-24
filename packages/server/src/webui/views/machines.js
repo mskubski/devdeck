@@ -45,7 +45,7 @@ export async function renderMachines(el) {
     <div class="page-head">
       <div>
         <h1>Maschinen</h1>
-        <p class="lede">Entwicklungsrechner mit laufendem DevDeck Agent. Mit „Maschine hinzufügen“ erzeugst du ein Enrollment-Token und bekommst ein Installationsskript bzw. die Befehle für Windows, Linux oder macOS.</p>
+        <p class="lede">Entwicklungsrechner mit laufendem DevDeck Agent. Mit „Maschine hinzufügen“ erzeugst du ein Enrollment-Token und bekommst das Installationsprogramm (Windows, macOS) oder Skript und Befehle (auch Linux).</p>
       </div>
       ${canCreateToken ? '<div class="page-actions"><button class="btn" id="btn-new-token">' + icon('plus') + 'Maschine hinzufügen</button></div>' : ''}
     </div>

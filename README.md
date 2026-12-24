@@ -179,7 +179,9 @@ checks the server every minute and notifies you via Telegram directly.
 
 ### Adding a machine
 
-**Machines → Add machine** creates a one-time enrollment token and opens an install dialog: pick the OS (Windows, Linux, macOS) and either download an install script (`install-devdeck-agent.ps1` / `.sh`) or copy the commands. The script checks git and Node.js ≥ 22.5, asks for install folder, workspace root, machine name and whether to start the agent at login/boot, then clones, builds, enrolls, sets up autostart and starts the agent. Scripts are generated in the browser; the token is not stored. The agent CLI also offers `autostart on|off|status` and `start-background`.
+**Machines → Add machine** creates a one-time enrollment token and opens an install dialog. For Windows and macOS there is an installer (`Setup.exe` / `.pkg`) that bundles Node.js, needs no admin rights and only asks for the setup code from the dialog; GitHub Actions builds, tests and publishes it whenever `CURRENT_AGENT_VERSION` changes, and agents installed this way update themselves from those releases (checksum, trial start, rollback). The installers are unsigned, so Windows and macOS warn on first start.
+
+Alternatively, for all systems (Windows, Linux, macOS), either download an install script (`install-devdeck-agent.ps1` / `.sh`) or copy the commands. The script checks git and Node.js ≥ 22.5, asks for install folder, workspace root, machine name and whether to start the agent at login/boot, then clones, builds, enrolls, sets up autostart and starts the agent. Scripts are generated in the browser; the token is not stored. The agent CLI also offers `autostart on|off|status` and `start-background`.
 
 ### Installing patches
 
