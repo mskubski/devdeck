@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
-import { AppError, MAX_PATCH_INSTALL_IDS, PATCH_ID_PATTERN, agentSupportsAction, compareVersions, isAgentOutdated, supportsSelfUpdate, type MachineApplication, type MachineApplicationsDto, type MachineAutostart, type MachineCustomField, type MachineDetailDto, type MachineDto, type MachineInventory, type MachineLogsDto, type MachinePatchInstallOutcome, type MachineSecurityAlert, type MachinePatches, type MachineRemote, type MachinePatchesDto, type ProjectRole } from '@devdeck/shared';
+import { AppError, CURRENT_AGENT_VERSION, MAX_PATCH_INSTALL_IDS, PATCH_ID_PATTERN, agentSupportsAction, compareVersions, isAgentOutdated, supportsSelfUpdate, type MachineApplication, type MachineApplicationsDto, type MachineAutostart, type MachineCustomField, type MachineDetailDto, type MachineDto, type MachineInventory, type MachineLogsDto, type MachinePatchInstallOutcome, type MachineSecurityAlert, type MachinePatches, type MachineRemote, type MachinePatchesDto, type ProjectRole } from '@devdeck/shared';
 import {
   asyncHandler,
   clientIp,
@@ -434,7 +434,7 @@ export function machineRoutes(ctx: AppContext): Router {
       const commandId = enqueueCommand(db, {
         machineId: id,
         action: 'agent.update',
-        payload: {},
+        payload: { server_version: CURRENT_AGENT_VERSION },
         requestedBy: user.id,
         ttlSeconds: 300,
       });

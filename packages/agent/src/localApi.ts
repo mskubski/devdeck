@@ -4,6 +4,7 @@ import { AppError } from '@devdeck/shared';
 import type { AgentConfig } from './config.js';
 import { getAction } from './actions/index.js';
 import { ServerClient } from './client.js';
+import { activeJobLabels, markRestarting } from './jobs.js';
 import { LiveSessions } from './liveSessions.js';
 import { log } from './logger.js';
 
@@ -44,7 +45,7 @@ async function readBody(req: http.IncomingMessage): Promise<Record<string, unkno
  * Lokale API des Agenten (nur 127.0.0.1) – dient der DevDeck CLI.
  * Authentifizierung über lokalen Token aus agent.json (Modus 0600).
  */
-export function startLocalApi(config: AgentConfig): { server: http.Server; listen(): Promise<boolean>; close(): Promise<void> } {
+export function startLocalApi(config: AgentConfig, onStop?: () => void): { server: http.Server; listen(): Promise<boolean>; close(): Promise<void> } {
   if (!config.localToken) {
     config.localToken = randomBytes(24).toString('base64url');
   }
@@ -64,6 +65,15 @@ export function startLocalApi(config: AgentConfig): { server: http.Server; liste
     }
     if (pathname === '/hooks/claude' && req.method === 'POST') {
       return live.handle(await readBody(req)) ? { status: 200, body: { data: { ok: true } } } : fail(400, 'VALIDATION', 'Ereignis ungültig');
+    }
+    // Für Setup.exe/.pkg und Deinstallation: geordnet beenden, aber nie mitten in einem Backup oder Befehl
+    if (pathname === '/stop' && req.method === 'POST') {
+      const busy = activeJobLabels();
+      if (busy.length) return fail(409, 'CONFLICT', `Der Agent arbeitet gerade (${busy.join(', ')}) – bitte später erneut versuchen.`);
+      if (!onStop) return fail(501, 'INTERNAL', 'Beenden nicht möglich');
+      markRestarting();
+      setTimeout(onStop, 200);
+      return { status: 200, body: { data: { ok: true } } };
     }
     const match = /^\/actions\/([a-z_.]+)$/.exec(pathname);
     if (!match || req.method !== 'POST') return fail(404, 'NOT_FOUND', 'Unbekannter lokaler Endpunkt');

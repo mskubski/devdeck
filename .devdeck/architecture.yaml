@@ -21,7 +21,7 @@ components:
     kind: service
     name: GitHub (API, CI, Auto-Merge)
     provider: GitHub
-    description: Pull Requests, CI-Prüfung (build-and-test, npm audit) und Auto-Merge nach main; Quelle für Server- und Agent-Updates.
+    description: Pull Requests, CI-Prüfung (build-and-test, npm audit) und Auto-Merge nach main; Quelle für Server- und Agent-Updates. GitHub Actions baut die Installationspakete des Agents (Setup.exe, .pkg) und veröffentlicht sie unter Releases.
   - id: telegram
     kind: service
     name: Telegram (Alarme)

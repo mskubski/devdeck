@@ -1,0 +1,127 @@
+name: Agent-Pakete
+
+# Baut Setup.exe und .pkg mit eigenem Node.js und probiert sie auf echten Maschinen aus.
+# Veröffentlicht wird nur auf main und nur, wenn es für die Agent-Version (CURRENT_AGENT_VERSION) noch keine Release gibt.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths: ['packages/agent/**', 'packages/shared/**', 'packaging/**', 'package-lock.json', '.github/workflows/agent-package.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-package-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      build: ${{ steps.v.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(sed -nE "s/^export const CURRENT_AGENT_VERSION = '([0-9.]+)';.*/\1/p" packages/shared/src/protocol.ts)
+          test -n "$VERSION"
+          BUILD=true
+          if [ "$GITHUB_EVENT_NAME" = push ] && gh release view "agent-v$VERSION" >/dev/null 2>&1; then BUILD=false; fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+
+  windows:
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node packaging/build.mjs --target win32-x64 --out release
+      - name: Setup.exe bauen
+        shell: pwsh
+        run: |
+          choco install innosetup --no-progress -y | Out-Null
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q "/DVersion=$env:VERSION" "/DStage=$PWD\release\stage-win32-x64" "/O$PWD\release" packaging\windows\setup.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Installieren, anmelden, erneut installieren, entfernen
+        shell: pwsh
+        run: node packaging/smoke-test.mjs win32 release/DevDeck-Agent-Setup.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            release/DevDeck-Agent-Setup.exe
+            release/devdeck-agent-*.tar.gz
+          if-no-files-found: error
+
+  macos:
+    needs: version
+    if: needs.version.outputs.build == 'true'
+    runs-on: macos-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: |
+          for arch in arm64 x64; do
+            node packaging/build.mjs --target "darwin-$arch" --out release
+            bash packaging/macos/build-pkg.sh "$arch" "$VERSION" release
+          done
+      - name: Installieren, anmelden, erneut installieren, entfernen
+        run: node packaging/smoke-test.mjs darwin release/DevDeck-Agent-macOS-arm64.pkg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            release/*.pkg
+            release/devdeck-agent-*.tar.gz
+          if-no-files-found: error
+
+  publish:
+    needs: [version, windows, macos]
+    if: github.event_name == 'push' && needs.version.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          node packaging/manifest.mjs release
+          gh release create "agent-v$VERSION" release/* --target "$GITHUB_SHA" --latest --title "DevDeck Agent $VERSION" --notes "Installationspakete für den DevDeck Agent mit eigenem Node.js.
+
+          - **Windows:** DevDeck-Agent-Setup.exe
+          - **macOS mit Apple-Chip:** DevDeck-Agent-macOS-arm64.pkg
+          - **macOS mit Intel-Chip:** DevDeck-Agent-macOS-x64.pkg
+
+          Die Pakete sind nicht mit einem gekauften Zertifikat signiert, Windows und macOS warnen deshalb beim ersten Start. Der Einrichtungscode steht in DevDeck unter „Maschinen“ → „Maschine hinzufügen“. Die übrigen Dateien nutzt der Agent für seine Updates."

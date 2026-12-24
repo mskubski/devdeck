@@ -131,7 +131,12 @@ Der DevDeck Agent läuft auf jedem Entwicklungsrechner, auf dem tatsächlich pro
 wird (nicht zwingend auf dem Server selbst). Pro Maschine braucht es einmalig:
 
 1. Im Projekt, oder global als Admin: Sidebar → **Maschinen** → **„Maschine hinzufügen“**. Das Token wird nur einmal angezeigt; danach öffnet sich der Installations-Dialog:
-   Betriebssystem wählen und **„Skript herunterladen“** (fragt Installationsordner, Workspace-Root, Maschinenname und Autostart ab und installiert alles bis zum laufenden Agent) oder **„Befehle kopieren“**. Die Schritte 2 und 3 unten zeigen dasselbe von Hand.
+   - **Installationsprogramm (Windows, macOS):** den **Einrichtungscode** kopieren und **Setup.exe** bzw. das **.pkg** für den passenden Mac-Chip herunterladen. Node.js ist enthalten, Administratorrechte sind nicht nötig.
+     Das Programm fragt nach Code, Rechnername und Projektordner, meldet den Rechner an und startet den Agent (auch künftig beim Anmelden). Git braucht es für Projekte zusätzlich.
+     Die Programme sind nicht mit einem gekauften Zertifikat signiert – Windows: „Weitere Informationen“ → „Trotzdem ausführen“; macOS: Systemeinstellungen → Datenschutz & Sicherheit → „Dennoch öffnen“.
+     Neu einrichten: unter Windows das Setup noch einmal starten, unter macOS `~/Library/DevDeckAgent/einrichten.command` öffnen. Entfernen: Windows-Einstellungen → Apps bzw. `deinstallieren.command` im selben Ordner; `~/.devdeck` und Projekte bleiben erhalten.
+     Updates laufen über denselben Knopf wie bisher; geladen wird das geprüfte Paket aus den [GitHub Releases](https://github.com/mskubski/devdeck/releases). Nach einer neuen Agent-Version baut GitHub es zuerst (etwa 10 Minuten).
+   - **Skript oder Befehle (alle Systeme, aus dem Git-Repository):** Betriebssystem wählen und **„Skript herunterladen“** (fragt Installationsordner, Workspace-Root, Maschinenname und Autostart ab und installiert alles bis zum laufenden Agent) oder **„Befehle kopieren“**. Die Schritte 2 und 3 unten zeigen dasselbe von Hand.
 2. Auf dem Zielrechner, im dort ausgecheckten DevDeck-Repository:
    ```bash
    npm install && npm run build   # einmalig
@@ -147,9 +152,8 @@ wird (nicht zwingend auf dem Server selbst). Pro Maschine braucht es einmalig:
    (Laufwerke, Gerät, Betriebssystem, Sicherheit, Verwaltung) und frei anlegbaren **Eigenen Feldern** (Agent ab 0.9.0; Windows, Linux, macOS). Der zweite Tab **Inventar** zeigt Gerät, Sicherheit, Prozessor, BIOS, Speichermodule und Netzwerkverbindungen im Detail (ab Agent 0.10.0; Speichermodule unter Linux nur mit Root-Rechten). Der dritte Tab **Anwendungen** listet die installierte Software (Name, Version, Hersteller, Kennung, Quelle; mit Suche und Quellenfilter), ab Agent 0.11.0, stündlich aktualisiert: Windows aus der Registry, Linux per dpkg/rpm/pacman/snap/flatpak, macOS per system_profiler/Homebrew. Der vierte Tab **Patches** zeigt ausstehende Updates (ab Agent 0.12.0, alle 6 Stunden): Windows über Windows Update und winget, Linux über apt/dnf/checkupdates, macOS über softwareupdate/Homebrew – mit Status Kritisch/Sicherheit/Update verfügbar, Neustart-Hinweis und zuletzt installierten Updates. Es werden nur ausstehende Updates gelistet; eine Schwachstellen-Datenbank wie bei einem Hersteller-Scanner gibt es nicht. Ab Agent 0.15.0 lassen sich Updates dort **einzeln oder mehrere auf einmal installieren** (Windows: Administratorrechte des Agents nötig; Linux/macOS: Root oder sudo ohne Passwort); ein Neustart wird nie ausgeführt, nur angezeigt – den machst du manuell am Computer. Maschinen mit sicherheitsrelevanten Updates erscheinen als Schild-Symbol in der Kopfleiste. Der fünfte Tab **Logs** zeigt Fehlermeldungen (Kritisch/Fehler) aus den System-Logs mit Angabe des Logs (ab Agent 0.13.0, alle 15 Minuten): Windows Ereignisanzeige (System, Application), Linux systemd-Journal (System und Kernel) und dmesg, macOS Systemprotokoll und Absturzberichte. Aufbewahrung 30 Tage, höchstens 5000 Einträge je Maschine. Für alle Journal-Einträge unter Linux muss der Agent-Benutzer in der Gruppe `systemd-journal` sein.
    Ein Widerruf (z. B. bei Verlust des Rechners) ist dort jederzeit mit einem Klick möglich.
 
-> Es gibt aktuell kein global installiertes `devdeck-agent`-Kommando (Packaging ist Teil der
-> DevDeck-CLI-Phase) – der Agent wird direkt per `node .../dist/index.js`
-> aus dem Repository heraus gestartet.
+> Es gibt kein global installiertes `devdeck-agent`-Kommando – der Agent wird per `node .../dist/index.js` gestartet
+> (beim Installationsprogramm mit dem mitgelieferten Node im Programmordner).
 
 ## 7. Workspace registrieren und synchronisieren
 

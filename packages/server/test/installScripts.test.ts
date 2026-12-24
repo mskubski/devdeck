@@ -56,6 +56,14 @@ describe('Installationsskripte für den Agent (Web UI)', () => {
     expect(mod.installScript('linux', base).content).toMatch(/automatisch starten\?' 'J'/);
   });
 
+  it('bietet Installationsprogramme und einen Einrichtungscode, den der Agent versteht', async () => {
+    expect(mod.installerDownloads('windows').map((d: { url: string }) => d.url)).toEqual(['https://github.com/mskubski/devdeck/releases/latest/download/DevDeck-Agent-Setup.exe']);
+    expect(mod.installerDownloads('macos')).toHaveLength(2);
+    expect(mod.installerDownloads('linux')).toEqual([]);
+    const { parseSetupCode } = await import('../../agent/src/setup.js');
+    expect(parseSetupCode(mod.setupCode(base))).toEqual({ serverUrl: 'https://devdeck.example:8080', token: base.token });
+  });
+
   it('erkennt das Betriebssystem des Browsers', () => {
     expect(mod.guessOs('Win32')).toBe('windows');
     expect(mod.guessOs('MacIntel')).toBe('macos');
