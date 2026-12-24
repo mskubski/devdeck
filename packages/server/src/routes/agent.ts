@@ -12,6 +12,7 @@ import type { AppContext } from '../context.js';
 import { requireAgent } from '../auth/middleware.js';
 import { generateToken, hashToken } from '../auth/tokens.js';
 import { audit } from '../services/audit.js';
+import { watchdogForHeartbeat } from '../services/alerts/watchdog.js';
 import { VaultService } from '../vault/vault.js';
 import { endRemoteSession } from '../services/remoteRelay.js';
 import { completeCommand, pollCommands, requestWorkspaceStatus } from '../services/provisioning.js';
@@ -353,7 +354,7 @@ export function agentRoutes(ctx: AppContext): Router {
 
       // Monitoring: Ergebnisse der letzten Prüfungen übernehmen und die Prüfaufträge dieser Maschine zurückgeben
       ingestProbeResults(ctx, machine, body.probe_results);
-      res.json({ data: { ok: true, server_time: now, workspaces: registered, probes: probesFor(ctx, machine.id) } });
+      res.json({ data: { ok: true, server_time: now, workspaces: registered, probes: probesFor(ctx, machine.id), ...watchdogForHeartbeat(ctx, { id: machine.id, agent_version: agentVersion ?? machine.agent_version }, body.watchdog_revision) } });
     }),
   );
 

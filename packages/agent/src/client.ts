@@ -181,8 +181,9 @@ export class ServerClient {
     autostart?: MachineAutostart,
     probeResults?: ProbeResult[],
     remote?: MachineRemote,
-  ): Promise<{ probes: ProbeSpec[] }> {
-    const res = await this.request<{ probes?: ProbeSpec[] }>('POST', '/api/agent/heartbeat', {
+    watchdogRevision?: string | null,
+  ): Promise<{ probes: ProbeSpec[]; watchdog?: unknown }> {
+    const res = await this.request<{ probes?: ProbeSpec[]; watchdog?: unknown }>('POST', '/api/agent/heartbeat', {
       body: {
         agent_version: this.config.agentVersion,
         platform: process.platform,
@@ -195,6 +196,7 @@ export class ServerClient {
         ...(autostart ? { autostart } : {}),
         ...(remote ? { remote } : {}),
         remote_commands: readOptIn().enabled && process.getuid?.() !== 0,
+        watchdog_revision: watchdogRevision ?? null,
         ...(probeResults?.length ? { probe_results: probeResults } : {}),
         // Diagnose: aus welchem Code/Ordner läuft dieser Agent? (hilft, wenn ein Update „nicht ankommt“)
         agent_commit: getRunningHead(),
@@ -209,7 +211,7 @@ export class ServerClient {
     if (res.status >= 400) {
       throw new AppError('AGENT_OFFLINE', `Serverfehler: HTTP ${res.status}`);
     }
-    return { probes: Array.isArray(res.data?.probes) ? res.data!.probes! : [] };
+    return { probes: Array.isArray(res.data?.probes) ? res.data!.probes! : [], watchdog: res.data?.watchdog };
   }
 
   async pollCommands(waitSeconds = 25): Promise<AgentCommandPayload[]> {

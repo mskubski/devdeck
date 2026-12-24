@@ -270,6 +270,15 @@ Im Menü **Monitoring** überwacht DevDeck die Produktions- und Entwicklungsumge
 Bei jedem Projekt erkennt **„Vorschläge“** passende Monitore (Backup-Jobs, Repliken, Supabase aus dem Vault, Domains und Mail-Server aus der Architektur-Karte) und legt sie mit einem Klick an; weitere Monitore entstehen über **„Monitor hinzufügen“**.
 Interne Adressen (localhost, LAN) prüft ein Admin vom Server aus oder man wählt „Von Maschine aus prüfen“ (Agent ab 0.18.0). Produktion zählt voll, Entwicklung macht ein Projekt höchstens gelb.
 
+## 7d-2. Alarme (Telegram, E-Mail, Server-Wächter)
+
+Unter **Alarme** (nur Admins) legst du fest, wohin DevDeck Probleme meldet:
+
+- **Telegram:** In Telegram `@BotFather` öffnen, `/newbot` senden, den Token in DevDeck einfügen, dem neuen Bot eine Nachricht schreiben und **Chat finden** drücken. Danach **Testen**.
+- **E-Mail:** SMTP-Server deines Mail-Anbieters (z. B. Port 587 mit STARTTLS), Benutzername, Passwort, Absender und Empfänger.
+- **Was gemeldet wird:** Ausfälle und Warnungen aus dem Monitoring, fehlgeschlagene oder überfällige Backups, fehlgeschlagene Kopien, Sicherheitsupdates, ein fehlgeschlagenes Server-Update und Maschinen, die länger als fünf Minuten offline sind (je Maschine schaltbar). Neue Probleme kommen nach zwei Minuten gesammelt in einer Nachricht, Fehler werden täglich wiederholt, und wenn alles wieder läuft, kommt eine Entwarnung.
+- **Server-Wächter:** Fällt der DevDeck-Server selbst aus, meldet das der Agent einer anderen Maschine (ab Agent 0.21.0). Wähle eine Maschine, die immer läuft und im selben Netz bleibt – ein Laptop unterwegs würde Fehlalarme auslösen. Der Bot-Token liegt dort in `~/.devdeck/watchdog.json` (nur für den Benutzer lesbar) und wird gelöscht, sobald du den Wächter ausschaltest. Ohne HTTPS geht er dabei einmal unverschlüsselt durch dein Netz.
+
 ## 7e. Dashboard (Startseite)
 
 Nach der Anmeldung öffnet DevDeck das **Dashboard** (Menü ganz oben). Es zeigt oben Kacheln für Projekte, Maschinen, Monitoring und Backups (Admins zusätzlich den Server-Stand), darunter **„Braucht Aufmerksamkeit“** mit allem, was Handlungsbedarf hat, sowie Tabellen zu Projekten (Version, Code-Stand, offene Tasks, Monitoring, Backup), Maschinen, Backups (letzter und nächster Lauf) und Monitoring-Problemen. Jede Zeile ist ein Link in den passenden Bereich. Nicht-Admins sehen nur ihre eigenen Projekte und Maschinen. Die Ansicht aktualisiert sich alle 60 Sekunden oder per „Aktualisieren“.

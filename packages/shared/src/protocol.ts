@@ -32,7 +32,7 @@ export const AGENT_ACTIONS = [
 ] as const;
 
 /** Aktuelle Agent-Version; ältere Agenten kennen neuere Aktionen nicht und gelten als veraltet. */
-export const CURRENT_AGENT_VERSION = '0.20.2';
+export const CURRENT_AGENT_VERSION = '0.21.0';
 
 function versionParts(v: string): number[] {
   return v.split('.').map((p) => Number.parseInt(p, 10) || 0);
@@ -74,6 +74,8 @@ export const MIN_AGENT_VERSION_FOR_ACTION: Partial<Record<string, string>> = {
   'remote.open': '0.19.0',
   'workspace.push': '0.19.2',
   'command.run': '0.20.0',
+  // keine Aktion, sondern Teil des Heartbeats: Server-Wächter
+  watchdog: '0.21.0',
 };
 
 export function agentSupportsAction(version: string | null | undefined, action: string): boolean {
@@ -183,6 +185,8 @@ export interface HeartbeatRequest {
   remote?: import('./types.js').MachineRemote;
   /** Ist die Maschine lokal für freie Befehle freigeschaltet? (ab Agent 0.20.0) */
   remote_commands?: boolean;
+  /** Stand der Wächter-Konfiguration auf dieser Maschine (ab Agent 0.21.0) */
+  watchdog_revision?: string | null;
   workspaces?: Array<{
     workspace_id?: string;
     project?: string;
@@ -190,6 +194,15 @@ export interface HeartbeatRequest {
     branch?: string | null;
     status?: string;
   }>;
+}
+
+/** Auftrag an eine Maschine, den DevDeck-Server zu überwachen und einen Ausfall selbst per Telegram zu melden. */
+export interface WatchdogConfig {
+  revision: string;
+  bot_token: string;
+  chat_id: string;
+  /** Erst nach so vielen Minuten ohne Antwort melden */
+  minutes: number;
 }
 
 /** Enrollment: Agent erhält einmalig Maschinen-Token. */

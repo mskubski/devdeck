@@ -15,6 +15,7 @@ import { sessionRoutes } from './sessions.js';
 import { vaultRoutes } from './vault.js';
 import { knowledgeRoutes } from './knowledge.js';
 import { connectorRoutes } from './connectors.js';
+import { alertRoutes } from './alerts.js';
 import { systemRoutes } from './system.js';
 import { architectureRoutes } from './architecture.js';
 import { backupRoutes } from './backups.js';
@@ -35,6 +36,7 @@ export function apiRoutes(ctx: AppContext): Router {
   router.use('/machines', machineRoutes(ctx));
   router.use('/machines', remoteRoutes(ctx));
   router.use('/machines', machineCommandRoutes(ctx));
+  router.use('/alerts', alertRoutes(ctx));
   router.use('/audit', requireUser(db), auditRoutes(ctx));
   // Agent-Protokoll: eigene Auth (Maschinen-Token), keine Browser-Session
   router.use('/agent', agentRoutes(ctx));

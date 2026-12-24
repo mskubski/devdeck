@@ -12,6 +12,7 @@ import { createApp } from './app.js';
 import type { AppContext } from './context.js';
 import { hashPassword } from './auth/passwords.js';
 import { audit } from './services/audit.js';
+import { runAlertTick } from './services/alerts/engine.js';
 import { runReplicaTick } from './services/backupReplicas.js';
 import { runMonitorTick } from './services/monitoring.js';
 import { runRetention } from './services/retention.js';
@@ -179,6 +180,13 @@ export async function startServer(
   // Monitoring: fällige Prüfungen alle 20 Sekunden
   const monitorTimer = setInterval(() => void runMonitorTick(ctx).catch((err) => console.error('[DevDeck] Monitoring-Lauf fehlgeschlagen:', err)), 20_000);
   monitorTimer.unref();
+  // Alarme: jede Minute; erst nach einer Anlaufzeit, damit sich die Maschinen nach einem Neustart wieder melden können
+  const alertsFrom = Date.now() + 3 * 60_000;
+  const alertTimer = setInterval(() => {
+    if (Date.now() < alertsFrom) return;
+    runAlertTick(ctx).catch((err) => console.error('[DevDeck] Alarm-Lauf fehlgeschlagen:', err));
+  }, 60_000);
+  alertTimer.unref();
   // Replikation von Backups auf zweite Maschinen: alle 20 Sekunden jeden aktiven Abgleich einen Schritt weiterbringen
   const replicaTimer = setInterval(() => {
     try {
@@ -242,6 +250,7 @@ export async function startServer(
       clearInterval(statusTimer);
       clearInterval(replicaTimer);
       clearInterval(monitorTimer);
+      clearInterval(alertTimer);
       clearInterval(updateTimer);
       clearInterval(projectBackupTimer);
       await new Promise<void>((resolve) => {
