@@ -135,6 +135,7 @@ async function runStart(args: CliArgs): Promise<void> {
 
   await recordRunningHead();
   const local = startLocalApi(config);
+  await local.listen();
   const heartbeat = startHeartbeat(config);
   const worker = startWorker(config);
   const scanner = startSessionScanner(config);

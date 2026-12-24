@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { AppError, type ErrorCode } from '@devdeck/shared';
 
@@ -51,8 +52,10 @@ export function handleError(res: Response, err: unknown): void {
     sendError(res, err.status, body.code, body.message, body.details);
     return;
   }
-  const message = err instanceof Error ? err.message : 'Interner Fehler';
-  sendError(res, 500, 'INTERNAL', message);
+  // Unerwartete Fehler können Pfade oder SQL enthalten: nur ins Protokoll, nach außen eine Kennung zum Wiederfinden
+  const ref = randomBytes(4).toString('hex');
+  console.error(`[DevDeck] Interner Fehler ${ref}:`, err);
+  sendError(res, 500, 'INTERNAL', `Interner Fehler (Kennung ${ref}, Details im Server-Protokoll)`);
 }
 
 /** Async-Route-Wrapper: wirft Errors an den zentralen Error-Handler. */

@@ -178,15 +178,15 @@ export function projectRoutes(ctx: AppContext): Router {
            description = COALESCE(?, description),
            repo_remote = COALESCE(?, repo_remote),
            default_branch = COALESCE(?, default_branch),
-           archived_at = CASE WHEN ? THEN ? ELSE NULL END,
+           archived_at = CASE ? WHEN 'keep' THEN archived_at WHEN 'archive' THEN COALESCE(archived_at, ?) ELSE NULL END,
            updated_at = ?
          WHERE id = ?`,
         name,
         description,
         repoRemote,
         defaultBranch,
-        archived === true,
-        archived === true ? new Date().toISOString() : null,
+        archived === true ? 'archive' : archived === false ? 'restore' : 'keep', // ohne Angabe bleibt ein archiviertes Projekt archiviert
+        new Date().toISOString(),
         new Date().toISOString(),
         project.id,
       );

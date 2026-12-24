@@ -84,4 +84,4 @@ export function run(
 }
 
 /** Ordnernamen, die nie gesichert werden (Abhängigkeiten, Repository, Zugangsdaten). */
-export const ALWAYS_EXCLUDED = ['node_modules', '.git', '.env', '.env.*', '*.key', 'agent.json'];
+export const ALWAYS_EXCLUDED = ['node_modules', '.git', '.env', '.env.*', '*.key', '*.pem', 'id_rsa*', 'id_ed25519*', 'id_ecdsa*', 'agent.json'];

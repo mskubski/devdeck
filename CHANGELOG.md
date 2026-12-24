@@ -10,6 +10,19 @@
 - **„Maschine offline“ je Maschine schaltbar**: Vorgabe an für Linux, aus für Windows und macOS (PCs sind abends oft aus).
 
 ### Fixed
+- Bearbeiten eines archivierten Projekts holte es ungewollt aus dem Archiv.
+- Die lokale Schnittstelle des Agents für die DevDeck CLI wurde nie geöffnet (`devdeck sync` meldete „Agent läuft nicht“). Sie ist nur auf dem eigenen Rechner erreichbar, verlangt immer den lokalen Token und kann nur das, was die CLI braucht.
+- `.env`: Werte mit Zeilenumbruch, `#` oder Leerzeichen am Rand kommen vollständig an.
+- Git-Aufrufe des Agents hängen nicht mehr an einer Passwortabfrage; bei nicht erreichbarem Server fragt der Agent in wachsenden Abständen nach.
+- Zu lange Passwörter ließen sich setzen, aber nicht zur Anmeldung benutzen; zu kurze wurden als Serverfehler gemeldet.
+
+### Changed
+- Sync und Prüfung eines Workspaces brauchen mindestens Developer-Rechte, das Audit-Log eines Projekts Maintainer-Rechte.
+- Projekt-Backups lassen auch `*.pem` und SSH-Schlüssel (`id_rsa`, `id_ed25519`, `id_ecdsa`) aus – solche Dateien getrennt verwahren, z. B. im Vault.
+- Fernzugriff: Auf der Maschine kopierter Text landet erst nach Klick auf „Übernehmen“ in der eigenen Zwischenablage.
+- Angezeigte Secrets schließen sich nach einer Minute; unerwartete Serverfehler zeigen nur noch eine Kennung fürs Protokoll.
+
+### Fixed
 - **Formulare nach einem Fehler weiter benutzbar**: Lehnt der Server eine Eingabe ab, bleibt der Dialog offen, die Meldung steht im Formular, und „Speichern“ funktioniert nach der Korrektur wieder (bisher tat der Knopf nichts mehr). Während des Speicherns ist er gesperrt, damit nichts doppelt angelegt wird.
 - **Seiten springen nicht mehr zurück**: Eine noch ladende oder sich auffrischende Seite (Backups, Monitoring, Dashboard, Maschinen) kann die inzwischen geöffnete nicht mehr überschreiben; je Seite läuft höchstens ein Timer.
 - **Abgelaufene Anmeldung**: DevDeck wechselt selbst zur Anmeldung und danach zurück auf dieselbe Seite. Ein abgelaufenes GitHub-Token zählt nicht als abgelaufene Anmeldung.

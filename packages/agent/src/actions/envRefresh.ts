@@ -7,6 +7,18 @@ import { loadManifest } from '../manifest.js';
 import { writeFileSafe } from '../safeWrite.js';
 
 /**
+ * Eine Zeile für die `.env`. Werte bleiben unverändert, solange jeder Leser sie richtig versteht; nur wenn sie sonst abgeschnitten
+ * oder zerteilt würden (Zeilenumbruch, #, Leerzeichen am Rand, Anführungszeichen am Anfang), werden sie eingefasst.
+ */
+export function envLine(name: string, value: string): string {
+  if (!/[\r\n#]|^\s|\s$|^["'`]/.test(value)) return `${name}=${value}`;
+  if (!value.includes("'")) return `${name}='${value}'`;
+  if (!/["\\$]/.test(value)) return `${name}="${value}"`;
+  if (!value.includes('`')) return `${name}=\`${value}\``;
+  return `${name}="${value.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r?\n/g, '\\n')}"`;
+}
+
+/**
  * env.refresh – `.env` und Secret Files aus dem Vault projizieren.
  * `.env` wird nie gespeichert, nur frisch geschrieben (Modus 0600).
  */
@@ -32,7 +44,7 @@ registerAction('env.refresh', async (ctx) => {
   const envTarget = path.basename(manifest?.environment?.target ?? '.env');
   let envWritten = false;
   if (res.data.env && Object.keys(res.data.env).length > 0) {
-    const lines = Object.entries(res.data.env).map(([k, v]) => `${k}=${v}`);
+    const lines = Object.entries(res.data.env).map(([k, v]) => envLine(k, v));
     writeFileSafe(workspacePath, envTarget, `${lines.join('\n')}\n`, { mode: 0o600 });
     envWritten = true;
   }

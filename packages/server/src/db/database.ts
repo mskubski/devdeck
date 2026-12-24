@@ -76,19 +76,25 @@ export class Database {
     };
   }
 
-  /** Einfache Transaktion (verschachtelbar über internes Tiefenzähler-Prinzip: BEGIN IMMEDIATE). */
+  /** Transaktion (BEGIN IMMEDIATE); verschachtelt als Savepoint, damit ein abgefangener innerer Fehler nur seinen eigenen Teil zurücknimmt. */
   transaction<T>(fn: () => T): T {
     if (this.#depth > 0) {
-      // Verschachtelung: kein zusätzliches BEGIN – SQLite-Savepoint-Verhalten reicht für
-      // unsere Zwecke nicht aus, daher serialized Ausführung erwartet (Single-Thread-Server).
+      const name = `sp_${this.#depth}`;
+      this.#db.exec(`SAVEPOINT ${name};`);
       this.#depth += 1;
       try {
         const out = fn();
-        this.#depth -= 1;
+        this.#db.exec(`RELEASE ${name};`);
         return out;
       } catch (err) {
-        this.#depth -= 1;
+        try {
+          this.#db.exec(`ROLLBACK TO ${name}; RELEASE ${name};`);
+        } catch {
+          /* ursprünglichen Fehler weiterreichen */
+        }
         throw err;
+      } finally {
+        this.#depth -= 1;
       }
     }
     this.#db.exec('BEGIN IMMEDIATE;');

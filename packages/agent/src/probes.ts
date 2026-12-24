@@ -17,6 +17,30 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * nur diese festen Prüfarten mit streng geprüften Parametern (Unit-Namen nur aus erlaubten Zeichen, `systemctl is-active`).
  */
 
+/** Weiterleitungen von Hand verfolgen: Eigene Header (API-Schlüssel) gehen nie an einen anderen Ursprung. */
+async function fetchFollowing(first: URL, cfg: Record<string, any>, headers: Record<string, string>, signal: AbortSignal): Promise<Response> {
+  let url = first;
+  let method = cfg.method === 'HEAD' || cfg.method === 'POST' ? String(cfg.method) : 'GET';
+  let body = method === 'POST' ? String(cfg.body ?? '') : undefined;
+  let sendHeaders = headers;
+  const follow = !(cfg.expect === 'status' && Number(cfg.status) >= 300 && Number(cfg.status) < 400);
+  for (let hop = 0; ; hop += 1) {
+    const res = await fetch(url, { method, headers: sendHeaders, body, signal, redirect: 'manual' });
+    const location = res.headers.get('location');
+    if (!follow || res.status < 300 || res.status >= 400 || !location) return res;
+    await res.body?.cancel().catch(() => undefined);
+    const next = new URL(location, url);
+    if (hop >= 5) throw new Error('zu viele Weiterleitungen');
+    if (!/^https?:$/.test(next.protocol)) throw new Error('Weiterleitung auf ein nicht erlaubtes Ziel');
+    if (next.origin !== url.origin) sendHeaders = { 'User-Agent': headers['User-Agent']! };
+    if (res.status === 303 || ((res.status === 301 || res.status === 302) && method === 'POST')) {
+      method = method === 'HEAD' ? 'HEAD' : 'GET';
+      body = undefined;
+    }
+    url = next;
+  }
+}
+
 async function httpProbe(cfg: Record<string, any>): Promise<Pick<ProbeResult, 'status' | 'latency_ms' | 'message'>> {
   let url: URL;
   try {
@@ -36,7 +60,7 @@ async function httpProbe(cfg: Record<string, any>): Promise<Pick<ProbeResult, 's
     const timer = setTimeout(() => ctl.abort(), timeout);
     const started = Date.now();
     try {
-      const res = await fetch(url, { method: cfg.method === 'HEAD' || cfg.method === 'POST' ? cfg.method : 'GET', headers, body: cfg.method === 'POST' ? String(cfg.body ?? '') : undefined, signal: ctl.signal, redirect: 'follow' });
+      const res = await fetchFollowing(url, cfg, headers, ctl.signal);
       const text = needBody ? (await res.text()).slice(0, 1_000_000) : '';
       if (!needBody) await res.body?.cancel().catch(() => undefined);
       const v = judgeHttp(cfg, { status: res.status, latency_ms: Date.now() - started, text });

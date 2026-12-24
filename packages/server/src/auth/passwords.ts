@@ -1,3 +1,4 @@
+import { AppError } from '@devdeck/shared';
 import { randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 
 /**
@@ -11,13 +12,16 @@ const N = 2 ** 15;
 const R = 8;
 const P = 1;
 const KEYLEN = 64;
+/** Gilt auch bei der Anmeldung – längere Passwörter ließen sich setzen, aber nie benutzen. */
+export const MAX_PASSWORD = 512;
 const SALT_BYTES = 32;
 const MAXMEM = 64 * 1024 * 1024;
 
 export function hashPassword(password: string): string {
   if (typeof password !== 'string' || password.length < 8) {
-    throw new Error('Passwort muss mindestens 8 Zeichen lang sein');
+    throw new AppError('VALIDATION', 'Passwort muss mindestens 8 Zeichen lang sein');
   }
+  if (password.length > MAX_PASSWORD) throw new AppError('VALIDATION', `Passwort ist zu lang (höchstens ${MAX_PASSWORD} Zeichen)`);
   const salt = randomBytes(SALT_BYTES);
   const hash = scryptSync(password, salt, KEYLEN, { N, r: R, p: P, maxmem: MAXMEM });
   return `scrypt$${N}$${R}$${P}$${salt.toString('base64')}$${hash.toString('base64')}`;

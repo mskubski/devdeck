@@ -5,6 +5,7 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { AppError } from '@devdeck/shared';
 import type { WorkspaceManifest } from './manifest.js';
+import { prepareCommand, resolveExecutable } from './executables.js';
 import { checkInstallCommand, installEnv } from './commandPolicy.js';
 
 const exec = promisify(execFile);
@@ -61,12 +62,16 @@ export async function installDependencies(
   const effectiveArgs =
     effectiveCmd === 'npm' && !hasLock && args[0] === 'ci' ? ['install', ...args.slice(1)] : args;
 
+  // Absoluter Pfad aus PATH: Windows würde sonst zuerst ein gleichnamiges Programm im Projektordner starten
+  if (!resolveExecutable(effectiveCmd)) throw new AppError('TOOL_MISSING', `Programm „${effectiveCmd}“ ist auf dieser Maschine nicht installiert`);
+  const { file, shell } = prepareCommand(effectiveCmd);
+
   try {
-    const { stdout, stderr } = await exec(effectiveCmd, effectiveArgs, {
+    const { stdout, stderr } = await exec(file, effectiveArgs, {
       cwd: workspacePath,
       env: installEnv(),
       // Unter Windows sind npm/pnpm/yarn .cmd-Dateien; alle Argumente sind durch die Allowlist geprüft (keine Sonderzeichen)
-      shell: process.platform === 'win32',
+      shell,
       timeout: 15 * 60_000,
       windowsHide: true,
       maxBuffer: 10 * 1024 * 1024,

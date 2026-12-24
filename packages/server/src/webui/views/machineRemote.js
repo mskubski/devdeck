@@ -156,7 +156,14 @@ async function connect(m, el) {
       if (r.data.remember) { try { await put(`/api/machines/${m.id}/remote/password`, { password: r.data.password }); skipStored.delete(m.id); } catch { /* nicht kritisch */ } }
       rfb.sendCredentials(creds);
     });
-    rfb.addEventListener('clipboard', (e) => { navigator.clipboard?.writeText(e.detail.text).catch(() => {}); });
+    // Nie ungefragt in die eigene Zwischenablage schreiben: Die entfernte Maschine könnte dort sonst beliebigen Text unterschieben
+    const copyBtn = $('#rd-copy', el);
+    let remoteText = '';
+    copyBtn.disabled = true;
+    rfb.addEventListener('clipboard', (e) => { remoteText = e.detail.text; copyBtn.disabled = !remoteText; });
+    copyBtn.onclick = async () => {
+      try { await navigator.clipboard.writeText(remoteText); toast('Text der Maschine kopiert', 'success'); } catch { toast('Kopieren nicht möglich (Browser-Berechtigung oder HTTPS nötig)', 'error'); }
+    };
     $('#rd-cad', el).onclick = () => rfb.sendCtrlAltDel();
     $('#rd-paste', el).onclick = async () => {
       try { rfb.clipboardPasteFrom(await navigator.clipboard.readText()); toast('Zwischenablage gesendet', 'success'); } catch { toast('Zwischenablage nicht lesbar (Browser-Berechtigung?)', 'error'); }
@@ -212,6 +219,7 @@ export function remoteTab(el, m, _inv, reload) {
         <div class="card-head"><div id="rd-status" class="row" style="gap:var(--space-2)"></div>
           <div class="row" style="gap:var(--space-2);flex-wrap:wrap">
             <button class="btn ghost sm" id="rd-cad" type="button" title="Strg+Alt+Entf senden">${icon('keyboard', { size: 16 })}<span>Strg+Alt+Entf</span></button>
+            <button class="btn ghost sm" id="rd-copy" type="button" disabled title="Auf der Maschine kopierten Text in die eigene Zwischenablage übernehmen">${icon('clipboard', { size: 16 })}<span>Übernehmen</span></button>
             <button class="btn ghost sm" id="rd-paste" type="button" title="Text aus der Zwischenablage senden">${icon('clipboard', { size: 16 })}<span>Einfügen</span></button>
             <button class="btn ghost sm" id="rd-full" type="button" title="Vollbild">${icon('maximize', { size: 16 })}<span>Vollbild</span></button>
             <button class="btn danger sm" id="rd-stop" type="button">${icon('power', { size: 16 })}<span>Trennen</span></button>

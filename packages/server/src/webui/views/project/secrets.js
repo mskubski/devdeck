@@ -115,9 +115,11 @@ export async function renderSecrets(el, project) {
 }
 
 function openRevealModal(name, value) {
+  let timer;
   openModal(`
     <h2>${esc(name)}</h2>
     <div class="secret-value">${esc(value)}</div>
+    <p class="muted text-sm">Schließt sich nach einer Minute von selbst.</p>
     <div class="modal-actions">
       <button class="btn" id="btn-copy" type="button">In Zwischenablage kopieren</button>
     </div>`, (root) => {
@@ -125,5 +127,6 @@ function openRevealModal(name, value) {
       try { await navigator.clipboard.writeText(value); toast('Kopiert', 'success'); }
       catch { toast('Kopieren nicht möglich', 'error'); }
     });
-  });
+    timer = setTimeout(closeModal, 60_000);
+  }, () => clearTimeout(timer));
 }

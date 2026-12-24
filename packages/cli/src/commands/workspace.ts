@@ -22,7 +22,8 @@ export async function status(ctx: Ctx, argv: string[]): Promise<number> {
   const agent = loadLocalAgent(ctx.env);
   if (agent) {
     try {
-      const res = await fetch(`http://127.0.0.1:${agent.port}/status`, { signal: AbortSignal.timeout(2000) });
+      const res = await fetch(`http://127.0.0.1:${agent.port}/status`, { headers: { 'X-DevDeck-Local-Token': agent.token }, signal: AbortSignal.timeout(2000) });
+      if (!res.ok) throw new Error('Antwort eines anderen Agents');
       const s = (await res.json()) as { enrolled: boolean; workspace_root: string };
       ctx.io.out(`Agent:    läuft (${s.enrolled ? 'eingeschrieben' : 'nicht eingeschrieben'}), Root ${s.workspace_root}`);
     } catch {

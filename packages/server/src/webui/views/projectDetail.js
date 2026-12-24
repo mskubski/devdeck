@@ -35,7 +35,8 @@ const TABS = [
 ];
 
 export async function renderProjectDetail(el, idAndQuery, setBreadcrumb) {
-  const [id, qs] = idAndQuery.split('?');
+  const [rawId, qs] = idAndQuery.split('?');
+  const id = encodeURIComponent(rawId);
   const activeTab = new URLSearchParams(qs ?? '').get('tab') || 'overview';
   const project = await get(`/api/projects/${id}`);
   setBreadcrumb?.(project.name, 'Projekte');
