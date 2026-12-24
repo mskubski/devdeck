@@ -19,7 +19,10 @@ npm test
 
 - Keep pull requests focused; one topic per PR.
 - Add or update tests (`vitest`) for behavior changes, and make sure `npm run build` and
-  `npm test` pass – CI runs both.
+  `npm test` pass – CI runs both on Linux and Windows. For UI changes also run `npm run test:browser`
+  (uses the installed Chrome, on Windows Edge).
+- Agent changes need a new `CURRENT_AGENT_VERSION` (`packages/shared/src/protocol.ts`): GitHub Actions publishes
+  the installers and update packages once per version.
 - Never include real credentials, hostnames, personal data or `.env` files in code, tests or docs.
   Use placeholders such as `admin@example.com`.
 - Secrets must never be written to logs, generated context files or API responses without the

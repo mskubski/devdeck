@@ -64,7 +64,7 @@ describe('DevDeck CLI (Phase H, Basis)', () => {
 
     expect(await run(['login'])).toBe(0);
     const file = path.join(tmp, 'cli.json');
-    expect(fs.statSync(file).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect(fs.statSync(file).mode & 0o777).toBe(0o600); // Windows kennt keine Unix-Rechte
     expect(JSON.parse(fs.readFileSync(file, 'utf8')).token).toBeTruthy();
 
     out.length = 0;
@@ -154,18 +154,20 @@ describe('DevDeck CLI (Phase H, Basis)', () => {
     const bin = path.join(tmp, 'bin');
     fs.mkdirSync(bin);
     const marker = path.join(tmp, 'launched.json');
+    const script = path.join(bin, process.platform === 'win32' ? 'claude.js' : 'claude');
+    if (process.platform === 'win32') fs.writeFileSync(path.join(bin, 'claude.cmd'), `@"${process.execPath}" "%~dp0claude.js" %*\r\n`); // wie npm es anlegt
     fs.writeFileSync(
-      path.join(bin, 'claude'),
+      script,
       `#!${process.execPath}\nrequire('fs').writeFileSync(${JSON.stringify(marker)}, JSON.stringify({cwd: process.cwd(), args: process.argv.slice(2), session: process.env.DEVDECK_SESSION_ID}));\n`,
       { mode: 0o755 },
     );
     const PATH = `${bin}${path.delimiter}${process.env.PATH}`;
 
-    const code = await run(['claude', '--goal', 'Launcher testen', '--', '--model', 'x'], { PATH });
+    const code = await run(['claude', '--goal', 'Launcher testen', '--', '--model', 'x', 'a b & "c" %PATH% ^!'], { PATH });
     expect(code).toBe(0);
     const launched = JSON.parse(fs.readFileSync(marker, 'utf8'));
     expect(fs.realpathSync(launched.cwd)).toBe(fs.realpathSync(workspace));
-    expect(launched.args).toEqual(['--model', 'x']);
+    expect(launched.args).toEqual(['--model', 'x', 'a b & "c" %PATH% ^!']);
     const sessions = await srv.request('GET', `/api/projects/${projectId}/sessions`, { cookie });
     expect(sessions.body.data).toHaveLength(1);
     expect(sessions.body.data[0]).toMatchObject({ id: launched.session, status: 'closed', agent_name: 'claude', goal: 'Launcher testen' });

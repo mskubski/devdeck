@@ -1,0 +1,124 @@
+import { chromium, type Browser, type BrowserContext, type Page } from 'playwright-core';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { startTestServer, TEST_ADMIN, type TestServer } from '../test/helpers.js';
+
+/**
+ * Bedient die Web-UI im echten Browser (installierter Chrome, unter Windows Edge; anderer mit DEVDECK_BROWSER=chrome|msedge).
+ * Jeder Test bricht auch dann ab, wenn die Seite einen JavaScript-Fehler wirft oder der Server mit 5xx antwortet.
+ */
+let srv: TestServer;
+let browser: Browser;
+let context: BrowserContext;
+let page: Page;
+let problems: string[];
+
+beforeAll(async () => {
+  srv = await startTestServer();
+  browser = await chromium.launch({ channel: process.env.DEVDECK_BROWSER ?? (process.platform === 'win32' ? 'msedge' : 'chrome') });
+});
+
+afterAll(async () => {
+  await browser?.close();
+  await srv?.close();
+});
+
+beforeEach(async () => {
+  problems = [];
+  context = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: 'de-DE' });
+  // Nichts nach außen laden: Die Tests hängen nur vom eigenen Server ab
+  await context.route((url) => url.origin !== srv.base, (route) => route.abort());
+  page = await context.newPage();
+  page.setDefaultTimeout(10_000);
+  page.on('pageerror', (err) => problems.push(`JavaScript: ${err.message}`));
+  page.on('response', (res) => { if (res.status() >= 500) problems.push(`${res.status()} ${res.url()}`); });
+});
+
+afterEach(async () => {
+  await context.close();
+  expect(problems).toEqual([]);
+});
+
+async function login(): Promise<void> {
+  await page.goto(srv.base);
+  await page.fill('#loginform [name=email]', TEST_ADMIN.email);
+  await page.fill('#loginform [name=password]', TEST_ADMIN.password);
+  await page.click('#loginform [type=submit]');
+  await page.waitForSelector('#loginform', { state: 'hidden' });
+}
+
+/** Warten, bis die Seite fertig geladen ist, und sicherstellen, dass sie keinen Fehler zeigt. */
+async function loaded(where: string): Promise<void> {
+  await page.waitForFunction(() => document.querySelector('#content')?.textContent?.trim() && !document.querySelector('#content .skeleton'));
+  const errors = (await page.locator('#content .error').allTextContents()).filter((t) => t.trim());
+  expect(errors, where).toEqual([]);
+}
+
+describe('Web-UI im Browser', () => {
+  it('weist falsche Anmeldung ab, meldet an und wieder ab', async () => {
+    await page.goto(srv.base);
+    await page.fill('#loginform [name=email]', TEST_ADMIN.email);
+    await page.fill('#loginform [name=password]', 'falsch-falsch');
+    await page.click('#loginform [type=submit]');
+    await page.waitForFunction(() => document.querySelector('#loginerror')?.textContent);
+    await login();
+    await loaded('Dashboard');
+    await page.click('#logout');
+    await page.waitForSelector('#loginform', { state: 'visible' });
+    expect((await page.textContent('#content'))?.trim()).toBe('');
+  });
+
+  it('öffnet jede Seite der Navigation', async () => {
+    await login();
+    for (const name of ['dashboard', 'projects', 'machines', 'monitoring', 'alerts', 'users', 'backups', 'system', 'audit', 'help']) {
+      await page.goto(`${srv.base}/#/${name}`);
+      await loaded(name);
+    }
+  });
+
+  it('legt Projekt und Task an und öffnet jeden Tab, auch in Handybreite', async () => {
+    await login();
+    await page.goto(`${srv.base}/#/projects`);
+    await page.fill('#newproject [name=name]', 'Browser <b>Test</b>');
+    await page.click('#newproject [type=submit]');
+    await page.waitForURL(/#\/projects\/[^/?]+$/);
+    const id = page.url().split('/').pop()!;
+    await page.locator('#content h1', { hasText: 'Browser <b>Test</b>' }).waitFor(); // steht wörtlich da, also nicht als HTML ausgewertet
+    await page.click('.tab[data-tab=tasks]');
+    await page.click('#btn-new-task');
+    await page.fill('.modal [name=title]', 'Vom Browser angelegt');
+    await page.click('.modal [type=submit]');
+    await page.waitForSelector('.modal', { state: 'detached' });
+    await page.locator('#content td', { hasText: 'Vom Browser angelegt' }).first().waitFor();
+
+    const tabs = await page.locator('.tab[data-tab]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.tab!));
+    expect(tabs.length).toBeGreaterThan(8);
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      for (const tab of tabs) {
+        await page.goto(`${srv.base}/#/projects/${id}?tab=${tab}`);
+        await loaded(`${tab} (${width}px)`);
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        expect(overflow, `${tab} ragt bei ${width}px heraus`).toBeLessThanOrEqual(1);
+      }
+    }
+  });
+
+  it('zeigt nach „Maschine hinzufügen“ Einrichtungscode und Installationswege je System', async () => {
+    await login();
+    await page.goto(`${srv.base}/#/machines`);
+    await page.click('#btn-new-token');
+    await page.click('.modal [type=submit]');
+    await page.click('[data-os=windows]');
+    const code = await page.inputValue('#inst-code');
+    expect(code.startsWith(`${srv.base}#`)).toBe(true);
+    expect(await page.locator('#inst-pkg-links a').getAttribute('href')).toMatch(/DevDeck-Agent-Setup\.exe$/);
+    await page.click('[data-os=macos]');
+    expect(await page.locator('#inst-pkg-links a').count()).toBe(2);
+    await page.click('[data-os=linux]');
+    expect(await page.isVisible('#inst-pkg')).toBe(false);
+    expect(await page.isVisible('#inst-copy')).toBe(true);
+    // Das Token aus dem Code meldet tatsächlich eine Maschine an
+    const res = await srv.request('POST', '/api/agent/enroll', { body: { enrollment_token: code.split('#')[1], name: 'pc', platform: 'windows' } });
+    expect(res.status).toBe(201);
+  });
+});

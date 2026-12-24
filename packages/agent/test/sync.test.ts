@@ -170,7 +170,7 @@ describe('workspace.sync / workspace.provision (Agent)', () => {
     const result = (await handler({ client, config, payload: { local_path: wsPath } })) as {
       git: { commit: string };
     };
-    expect(fs.readFileSync(path.join(wsPath, 'feature.txt'), 'utf8')).toBe('neu\n');
+    expect(fs.readFileSync(path.join(wsPath, 'feature.txt'), 'utf8').replace('\r\n', '\n')).toBe('neu\n');
     expect(result.git.commit).toHaveLength(40);
   });
 
