@@ -103,9 +103,11 @@ export async function renderProjectDetail(el, idAndQuery, setBreadcrumb) {
           <span class="muted text-sm">Maximal 4000 Zeichen.</span>
         </label>
         <label>Git-Remote <input name="repo_remote" value="${esc(project.repo_remote || '')}" maxlength="500" placeholder="https://github.com/..." /></label>
-        <label>Standard-Branch <input name="default_branch" value="${esc(project.default_branch || 'main')}" maxlength="100" /></label>`,
+        <label>Standard-Branch <input name="default_branch" value="${esc(project.default_branch || 'main')}" maxlength="100" /></label>
+        <label class="toggle"><input type="checkbox" role="switch" name="claude_hooks" ${project.claude_hooks ? 'checked' : ''}><span class="track"></span>Live-Status von Claude Code</label>
+        <p class="muted text-sm">Wird beim nächsten Sync je Workspace eingerichtet oder entfernt.</p>`,
       onSubmit: async (res) => {
-        await patch(`/api/projects/${id}`, res.data);
+        await patch(`/api/projects/${id}`, { ...res.data, claude_hooks: Boolean(res.data.claude_hooks) });
         closeModal();
         toast('Projekt aktualisiert', 'success');
         renderProjectDetail(el, idAndQuery, setBreadcrumb);

@@ -8,6 +8,7 @@
 - **Sicheres Server-Update:** Vor dem Umschalten startet der neue Stand zur Probe mit einer Kopie der Datenbank. Startet er nach dem Update trotzdem dreimal nicht richtig, geht DevDeck selbst auf den vorherigen Code zurück und meldet es – außer die Datenbank wurde schon umgebaut, dann bleibt alles stehen und ein Mensch entscheidet. Agents werden erst beauftragt, wenn der neue Stand läuft. Ein Stand, der nicht gestartet ist, wird nachts nicht erneut versucht.
 - **Zustandscheck** `/api/health` prüft auch die Datenbank; ein älterer Stand verweigert den Start mit einer neueren Datenbank, statt sie zu beschädigen.
 - **„Maschine offline“ je Maschine schaltbar**: Vorgabe an für Linux, aus für Windows und macOS (PCs sind abends oft aus).
+- **Live-Status für Claude Code** (Agent 0.22.0, Migration v31): Dashboard und Tab „Sessions“ zeigen, ob Claude arbeitet, auf dich wartet oder bereit ist. Eingerichtet beim nächsten Sync über Hooks in `.claude/settings.local.json` des Workspaces (vorhandene Einträge bleiben, die Datei wird nie eingecheckt). Übertragen werden nur Kennung und Zustand, nie Inhalte. Abschaltbar je Projekt unter „Bearbeiten“.
 
 ### Fixed
 - Bearbeiten eines archivierten Projekts holte es ungewollt aus dem Archiv.

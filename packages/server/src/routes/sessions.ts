@@ -10,6 +10,7 @@ import {
 } from '../http.js';
 import type { AppContext } from '../context.js';
 import { requireProjectRole, requireUser } from '../auth/middleware.js';
+import { liveStateOf } from '../services/liveSessions.js';
 import { audit } from '../services/audit.js';
 import { AppError } from '@devdeck/shared';
 
@@ -38,6 +39,8 @@ export function sessionRoutes(ctx: AppContext): Router {
       message_count: row.message_count ?? null,
       last_activity_at: row.last_activity_at ?? null,
       user_email: row.user_email ?? null,
+      live: liveStateOf(row),
+      live_at: row.live_at ?? null,
     };
   }
 
@@ -165,9 +168,10 @@ export function sessionRoutes(ctx: AppContext): Router {
       const offset = Number(req.query?.offset ?? 0);
 
       let query = `
-        SELECT cs.*, u.email AS user_email 
+        SELECT cs.*, u.email AS user_email, m.agent_status AS machine_status
         FROM coding_sessions cs
         JOIN users u ON u.id = cs.user_id
+        LEFT JOIN machines m ON m.id = cs.machine_id
         WHERE cs.project_id = ?`;
       const params: any[] = [projectId];
 

@@ -1,6 +1,6 @@
 /** DevDeck – API-Datenstrukturen (DTOs) für Server, Agent und CLI. */
 import type { Environment, ProjectRole, SecretCapability, SystemRole } from './roles.js';
-import type { GitState, ReadinessReport } from './protocol.js';
+import type { GitState, LiveSessionState, ReadinessReport } from './protocol.js';
 
 export interface UserDto {
   id: string;
@@ -25,6 +25,8 @@ export interface ProjectDto {
   default_branch: string | null;
   created_at: string;
   archived_at: string | null;
+  /** Live-Status: Claude-Hooks beim Sync in die Workspaces eintragen */
+  claude_hooks?: boolean;
   role?: ProjectRole;
 }
 
@@ -414,6 +416,9 @@ export interface CodingSessionDto {
   message_count?: number | null;
   last_activity_at?: string | null;
   user_email?: string | null;
+  /** Aktueller Zustand laut Claude-Hooks; null = beendet oder unbekannt */
+  live?: LiveSessionState | null;
+  live_at?: string | null;
 }
 
 /** Strukturierter Handover gemäß Spezifikation §20 (Codex/Claude → DevDeck). */

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AppError } from '@devdeck/shared';
 import { registerAction } from './index.js';
+import { applyHooksFromPayload } from './claudeHooksStep.js';
 import { resolveWorkspacePath } from './workspaceStatus.js';
 import { loadManifest } from '../manifest.js';
 import { dirtyPaths, gitStatus, incomingChangedFiles, isGitRepo, pullFFOnly } from '../git.js';
@@ -90,6 +91,8 @@ registerAction('workspace.sync', async (ctx) => {
       ? { files: writeContextFiles(workspacePath, contextRefresh.data as Record<string, string>) }
       : null;
 
+  const claudeHooks = await applyHooksFromPayload(workspacePath, ctx.payload);
+
   // 6) Readiness bewerten und melden
   const readiness = await buildReadiness({
     workspacePath,
@@ -116,6 +119,7 @@ registerAction('workspace.sync', async (ctx) => {
     ...(dependencySkipped ? { dependency_message: dependencySkipped } : {}),
     secrets: secretState,
     context: contextState,
+    ...(claudeHooks ? { claude_hooks: claudeHooks } : {}),
     readiness: readiness as unknown as Record<string, unknown>,
   };
 });

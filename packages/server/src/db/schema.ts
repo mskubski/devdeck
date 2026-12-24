@@ -719,6 +719,12 @@ const MIGRATIONS: string[] = [
   ALTER TABLE machines ADD COLUMN alert_offline INTEGER;
   ALTER TABLE machines ADD COLUMN watchdog_revision TEXT;
   `,
+  // v31 – Live-Status von Claude-Code-Sessions (gemeldet über Hooks im Workspace), je Projekt abschaltbar
+  `
+  ALTER TABLE coding_sessions ADD COLUMN live_state TEXT;
+  ALTER TABLE coding_sessions ADD COLUMN live_at TEXT;
+  ALTER TABLE projects ADD COLUMN claude_hooks INTEGER NOT NULL DEFAULT 1;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

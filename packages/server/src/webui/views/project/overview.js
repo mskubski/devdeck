@@ -1,5 +1,6 @@
 import { get } from '../../lib/api.js';
 import { esc, fmtDate, badge } from '../../lib/ui.js';
+import { liveBadge } from '../../lib/liveState.js';
 import { renderArchitecture } from './architecture.js';
 
 export async function renderOverview(el, project) {
@@ -42,7 +43,7 @@ export async function renderOverview(el, project) {
           ${sessions.slice(0, 5).map((s) => `
             <div class="row between">
               <span class="text-sm">${esc(s.goal || '(ohne Ziel)')}</span>
-              ${badge(s.status === 'open' ? 'läuft' : 'beendet', s.status === 'open' ? 'warn' : 'ok')}
+              ${liveBadge(s.live, s.live_at) || badge(s.status === 'open' ? 'läuft' : 'beendet', s.status === 'open' ? 'warn' : 'ok')}
             </div>`).join('')}
         </div>`}
       </div>
