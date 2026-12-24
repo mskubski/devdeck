@@ -14,6 +14,7 @@ EnvironmentFile=-%h/.config/devdeck/server.env
 ExecStart=/usr/bin/env node packages/server/dist/index.js
 Restart=on-failure
 RestartSec=3
+NoNewPrivileges=true
 
 [Install]
 WantedBy=default.target

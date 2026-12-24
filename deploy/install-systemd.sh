@@ -14,6 +14,10 @@ for unit in devdeck-server devdeck-agent; do
   sed "s|@REPO@|$REPO|g" "$REPO/deploy/systemd/$unit.service" > "$UNIT_DIR/$unit.service"
 done
 
+# Zugangsdaten nur für den eigenen Benutzer lesbar
+ENV_FILE="$HOME/.config/devdeck/server.env"
+[ ! -f "$ENV_FILE" ] || chmod 600 "$ENV_FILE"
+
 systemctl --user daemon-reload
 systemctl --user enable --now devdeck-server.service devdeck-agent.service
 systemctl --user --no-pager status devdeck-server devdeck-agent | grep -E "●|Active:"

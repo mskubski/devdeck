@@ -1,3 +1,4 @@
+import './bootGuard.js'; // muss der erste Import bleiben: fängt einen nach dem Update nicht startenden Stand ab
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -19,6 +20,7 @@ import { runRetention } from './services/retention.js';
 import { requestWorkspaceStatus, sweepExpiredCommands, sweepOfflineAgents } from './services/provisioning.js';
 import type { UserRecord } from './auth/middleware.js';
 import { runAutoUpdateTick } from './services/autoUpdate.js';
+import { watchUpdateConfirmation } from './services/updateConfirm.js';
 import { runScheduledBackup } from './services/backups.js';
 import { runBackupScheduleTick } from './services/projectBackups.js';
 import { pruneMachineLogs } from './services/machineLogs.js';
@@ -128,6 +130,11 @@ export async function startServer(
     s.on('error', reject);
   });
   attachRemoteRelay(server, ctx); // Fernzugriff (WebSocket-Tunnel)
+  // Probestart vor einem Update: nur antworten, keine Hintergrundaufgaben (die Datenbank ist eine Kopie der echten)
+  if (env.DEVDECK_TRIAL === '1') {
+    return { app, ctx, db: ctx.db, server, close: async () => { server.closeAllConnections(); server.close(); ctx.vault?.close(); ctx.db.close(); } };
+  }
+  const confirmTimer = watchUpdateConfirmation(ctx, server);
   // Hintergrund-Sweeper: offline-Maschinen + abgelaufene Commands
   const sweeper = setInterval(() => {
     try {
@@ -243,6 +250,7 @@ export async function startServer(
     server,
     close: () => (closing ??= (async () => {
       clearInterval(sweeper);
+      clearTimeout(confirmTimer);
       clearInterval(backupTimer);
       clearInterval(logTimer);
       clearInterval(issueSyncTimer);

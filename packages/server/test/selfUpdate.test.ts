@@ -5,11 +5,23 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { startTestServer, TEST_ADMIN, type TestServer } from './helpers.js';
 import { runAutoUpdateTick } from '../src/services/autoUpdate.js';
+import { MAX_START_ATTEMPTS, pendingFile, readJson, reportFile, runBootGuard, writeJson, type PendingUpdate } from '../src/bootGuard.js';
+import { confirmUpdate, takeGuardReport } from '../src/services/updateConfirm.js';
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 
-const BUILD_OK = `require('fs').writeFileSync('built.txt', 'v' + require('./version.json').v)`;
+const npm = (cwd: string, ...args: string[]): string =>
+  execFileSync('npm', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], shell: process.platform === 'win32' });
+
+const SERVER_OK = `require('http').createServer((q, r) => r.end('{}')).listen(Number(process.env.DEVDECK_PORT), '127.0.0.1');`;
+/** „Build“ der Attrappe: vermerkt die Version und legt einen Mini-Server ab, den der Probestart starten kann. */
+const buildScript = (server: string): string => `const fs = require('fs');
+fs.writeFileSync('built.txt', 'v' + require('./version.json').v);
+fs.mkdirSync('packages/server/dist', { recursive: true });
+fs.writeFileSync('packages/server/dist/index.js', ${JSON.stringify(server)});
+`;
+const BUILD_OK = buildScript(SERVER_OK);
 
 /** Echte Git-Repos: bare Remote + "Produktiv"-Checkout (repoRoot) + zweiter Klon zum Veröffentlichen. */
 describe('System-Update per Knopfdruck', () => {
@@ -22,9 +34,7 @@ describe('System-Update per Knopfdruck', () => {
 
   const publish = (version: number, build = BUILD_OK): void => {
     fs.writeFileSync(path.join(dev, 'version.json'), JSON.stringify({ v: version }));
-    const pkg = JSON.parse(fs.readFileSync(path.join(dev, 'package.json'), 'utf8'));
-    pkg.scripts.build = `node -e "${build.replace(/"/g, '\\"')}"`;
-    fs.writeFileSync(path.join(dev, 'package.json'), JSON.stringify(pkg));
+    fs.writeFileSync(path.join(dev, 'build.js'), build);
     git(dev, 'add', '-A');
     git(dev, 'commit', '-m', `v${version}`);
     git(dev, 'push', 'origin', 'main');
@@ -54,8 +64,8 @@ describe('System-Update per Knopfdruck', () => {
     git(dev, 'config', 'user.email', 't@t.de');
     git(dev, 'config', 'user.name', 'T');
     git(dev, 'checkout', '-b', 'main');
-    fs.writeFileSync(path.join(dev, 'package.json'), JSON.stringify({ name: 'fixture', version: '1.0.0', scripts: { build: 'true' } }));
-    execFileSync('npm', ['install', '--package-lock-only', '--no-audit', '--no-fund'], { cwd: dev, stdio: 'ignore' });
+    fs.writeFileSync(path.join(dev, 'package.json'), JSON.stringify({ name: 'fixture', version: '1.0.0', scripts: { build: 'node build.js' } }));
+    npm(dev, 'install', '--package-lock-only', '--no-audit', '--no-fund');
     publish(1);
     execFileSync('git', ['clone', bare, prod], { stdio: 'ignore' });
     git(prod, 'config', 'user.email', 't@t.de');
@@ -87,7 +97,7 @@ describe('System-Update per Knopfdruck', () => {
     expect(done.restarting).toBe(true);
     expect(done.steps.map((s: any) => s.name)).toEqual([
       'Zustand prüfen', 'Von GitHub laden', 'Datensicherung', 'Code aktualisieren',
-      'Abhängigkeiten installieren', 'Bauen', 'Agents aktualisieren', 'Neustart',
+      'Abhängigkeiten installieren', 'Bauen', 'Probestart', 'Agents aktualisieren', 'Neustart',
     ]);
     expect(fs.readFileSync(path.join(prod, 'built.txt'), 'utf8')).toBe('v2');
     expect(git(prod, 'log', '-1', '--format=%s')).toBe('v2');
@@ -95,7 +105,9 @@ describe('System-Update per Knopfdruck', () => {
     const backups = (await srv.request('GET', '/api/backups', { cookie })).body.data.backups;
     expect(backups.some((b: any) => b.status === 'success')).toBe(true);
     const audits = srv.ctx.db.all<{ action: string }>(`SELECT action FROM audit_log WHERE action LIKE 'system.update%'`);
-    expect(audits.map((a) => a.action)).toEqual(['system.update.start', 'system.update.agents', 'system.update.finish']);
+    expect(audits.map((a) => a.action)).toEqual(['system.update.start', 'system.update.finish']);
+    expect(readJson<PendingUpdate>(pendingFile(srv.ctx.config.dataDir))).toMatchObject({ attempts: 0, agents: true, to_hash: git(prod, 'rev-parse', 'HEAD') });
+    expect(fs.existsSync(path.join(srv.ctx.config.dataDir, 'update-trial'))).toBe(false);
   });
 
   it('baut und startet auch dann neu, wenn der Code auf der Platte schon aktuell ist, der laufende Prozess aber älter (z. B. von Hand gepullt)', async () => {
@@ -146,6 +158,69 @@ describe('System-Update per Knopfdruck', () => {
     expect(restarts).toBe(0);
   });
 
+  it('probiert den neuen Stand vor dem Neustart aus und setzt zurück, wenn er nicht startet', async () => {
+    publish(2, buildScript(`throw new Error('kaputt beim Start')`));
+    const done = await trigger();
+    expect(done.state).toBe('failed');
+    expect(done.error).toContain('kaputt beim Start');
+    expect(git(prod, 'log', '-1', '--format=%s')).toBe('v1');
+    expect(fs.readFileSync(path.join(prod, 'built.txt'), 'utf8')).toBe('v1');
+    expect(restarts).toBe(0);
+    expect(fs.existsSync(pendingFile(srv.ctx.config.dataDir))).toBe(false);
+    expect(fs.existsSync(path.join(srv.ctx.config.dataDir, 'update-trial'))).toBe(false);
+  });
+
+  describe('Startwächter', () => {
+    const run = (cmd: string, args: string[]): string => (cmd === 'npm' ? npm(prod, ...args) : git(prod, ...args));
+    const guard = () => runBootGuard(srv.ctx.config.dataDir, prod, run);
+    const lastUpdate = async () => (await srv.request('GET', '/api/system/settings', { cookie })).body.data.last_update;
+    const failStarts = () => { for (let i = 0; i < MAX_START_ATTEMPTS; i++) expect(guard()).toBe('counted'); };
+
+    it('geht nach mehreren Fehlstarts auf den vorherigen Code zurück und versucht denselben Stand nicht jede Nacht neu', async () => {
+      expect(guard()).toBe('none');
+      publish(2);
+      await trigger();
+      failStarts();
+      expect(guard()).toBe('rolled_back');
+      expect(git(prod, 'log', '-1', '--format=%s')).toBe('v1');
+      expect(fs.readFileSync(path.join(prod, 'built.txt'), 'utf8')).toBe('v1');
+      expect(guard()).toBe('none');
+      expect(takeGuardReport(srv.ctx)).toBe(true);
+      expect(await lastUpdate()).toMatchObject({ result: 'failed', detail: expect.stringContaining('läuft wieder mit dem vorherigen Stand') });
+
+      const night = { auto_update_enabled: true, auto_update_hour: new Date().getHours() };
+      await srv.request('PUT', '/api/system/settings', { cookie, body: night });
+      expect(await runAutoUpdateTick(srv.ctx)).toBe('skipped_broken');
+      srv.ctx.db.run(`DELETE FROM settings WHERE key = 'auto_update_last_check'`);
+      publish(3);
+      expect(await runAutoUpdateTick(srv.ctx)).toBe('started');
+      expect((await waitDone()).state).toBe('success');
+    });
+
+    it('rührt nichts an, wenn der neue Stand die Datenbank schon umgebaut hat', async () => {
+      publish(2);
+      await trigger();
+      const file = pendingFile(srv.ctx.config.dataDir);
+      writeJson(file, { ...readJson<PendingUpdate>(file)!, schema_before: 1 });
+      failStarts();
+      expect(guard()).toBe('stuck');
+      expect(git(prod, 'log', '-1', '--format=%s')).toBe('v2');
+      expect(fs.existsSync(reportFile(srv.ctx.config.dataDir))).toBe(true);
+      takeGuardReport(srv.ctx);
+      expect((await lastUpdate()).detail).toContain('Datenbank');
+    });
+
+    it('überschreibt keinen von Hand ausgecheckten Stand', async () => {
+      publish(2);
+      await trigger();
+      failStarts();
+      publish(3);
+      git(prod, 'pull', '--ff-only');
+      expect(guard()).toBe('none');
+      expect(git(prod, 'log', '-1', '--format=%s')).toBe('v3');
+    });
+  });
+
   describe('Agents mit aktualisieren', () => {
     const addMachine = async (name: string, version: string, status = 'online'): Promise<string> => {
       const m = await srv.enroll(cookie, name);
@@ -162,10 +237,12 @@ describe('System-Update per Knopfdruck', () => {
       publish(2);
       const done = await trigger();
       expect(done.state).toBe('success');
+      expect(queued()).toEqual([]); // erst, wenn der neue Stand läuft
+      expect(confirmUpdate(srv.ctx)).toBe(true);
+      expect(confirmUpdate(srv.ctx)).toBe(false);
       expect(queued()).toEqual([{ machine_id: fresh, action: 'agent.update' }]);
       const step = done.steps.find((s: any) => s.name === 'Agents aktualisieren');
-      expect(step.detail).toContain('1 beauftragt');
-      expect(step.detail).toContain('alt');
+      expect(step.detail).toContain('sobald der neue Stand läuft');
       expect(done.steps.map((s: any) => s.name).indexOf('Agents aktualisieren')).toBeLessThan(done.steps.length - 1);
     });
 

@@ -46,7 +46,7 @@ export async function renderSystem(el, refresh = false) {
     <div class="page-head">
       <div>
         <h1>System</h1>
-        <p class="lede">Server auf den neuesten Stand von GitHub bringen. Vorher wird automatisch ein Backup erstellt; schlägt etwas fehl, bleibt der alte Stand aktiv.</p>
+        <p class="lede">Server auf den neuesten Stand von GitHub bringen. Vorher wird ein Backup erstellt und der neue Stand mit einer Kopie der Datenbank zur Probe gestartet. Schlägt etwas fehl, bleibt der alte Stand aktiv.</p>
       </div>
     </div>
     <div class="card">
@@ -54,11 +54,10 @@ export async function renderSystem(el, refresh = false) {
         <div><span class="muted">Laufender Stand</span><br><span class="mono">${esc(v.commit)}</span> · ${esc(v.subject)}</div>
         <div><span class="muted">Branch</span><br><span class="mono">${esc(v.branch)}</span> (Ziel: <span class="mono">${esc(v.target_branch)}</span>)</div>
         <div>${status}</div>
-        ${last ? `<div><span class="muted">Letztes Update</span><br>${fmtDate(last.at)} · ${esc(last.by)} · ${badge(last.result === 'success' ? 'erfolgreich' : 'fehlgeschlagen', last.result === 'success' ? 'ok' : 'bad')} <span class="muted">${esc(last.detail)}</span></div>` : ''}
+        ${last ? `<div><span class="muted">Letztes Update</span><br>${fmtDate(last.at)} · ${esc(last.by)} · ${badge(last.result === 'success' ? 'erfolgreich' : 'fehlgeschlagen', last.result === 'success' ? 'ok' : 'bad')} <span class="muted">${esc(last.detail)}</span>${settings.update_unconfirmed ? ` ${badge('wird noch bestätigt', 'warn')}` : ''}</div>` : ''}
         ${v.can_restart ? '' : '<div class="muted">Kein systemd erkannt: Nach dem Update muss der Server manuell neu gestartet werden.</div>'}
       </div>
-      <label class="row text-sm" style="margin-top:var(--space-4);gap:var(--space-2)">
-        <input type="checkbox" id="chk-agents" checked style="width:auto" />
+      <label class="toggle" style="margin-top:var(--space-4)"><input type="checkbox" role="switch" id="chk-agents" checked><span class="track"></span>
         Danach auch alle online befindlichen Agents aktualisieren
       </label>
       <div class="row" style="margin-top:var(--space-3);gap:var(--space-3)">
@@ -73,7 +72,7 @@ export async function renderSystem(el, refresh = false) {
         wenn <span class="mono">${esc(v.target_branch)}</span> neuer ist. Standardmäßig aus – du behältst die Kontrolle, solange du es nicht einschaltest.
         Vorher wird immer ein Backup erstellt; bei lokalen Änderungen im Server-Ordner wird übersprungen.</p>
       <div class="row" style="gap:var(--space-4);align-items:center">
-        <label class="row text-sm" style="gap:var(--space-2)"><input type="checkbox" id="chk-auto" ${settings.auto_update_enabled ? 'checked' : ''} style="width:auto" /> aktiv</label>
+        <label class="toggle"><input type="checkbox" role="switch" id="chk-auto" ${settings.auto_update_enabled ? 'checked' : ''}><span class="track"></span>aktiv</label>
         <label class="row text-sm" style="gap:var(--space-2)">um
           <select id="sel-hour" style="width:auto">${Array.from({ length: 24 }, (_, h) => `<option value="${h}" ${h === settings.auto_update_hour ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select> Uhr (Serverzeit)
         </label>

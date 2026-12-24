@@ -454,6 +454,7 @@ npm run build</pre>
           <li><strong>Auf GitHub bringen</strong> (macht Claude Code automatisch): bauen und testen, committen, pushen,
             Pull Request öffnen und Auto-Merge einschalten – GitHub mergt nach <code>main</code>, sobald die CI grün ist.</li>
           <li><strong>Server aktualisieren:</strong> in DevDeck unter <em>System</em> auf „Server aktualisieren“ klicken.
+            Der neue Stand wird vorher mit einer Kopie der Datenbank zur Probe gestartet; startet er danach dreimal nicht, geht DevDeck von selbst auf den vorherigen Code zurück.
             Ein Backup wird automatisch erstellt, der neueste Stand von <code>main</code> geholt, gebaut und der Server
             neu gestartet (wenige Sekunden). Mit dem Häkchen „auch alle Agents aktualisieren“ (Standard) holen sich danach
             alle online befindlichen Agents den neuen Stand selbst (Fast-Forward-Pull, Build, Neustart) – ein Klick für alles.
