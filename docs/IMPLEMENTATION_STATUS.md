@@ -1,7 +1,7 @@
 # DevDeck – IMPLEMENTATION_STATUS.md
 
 Aktueller Umsetzungsstand der Phasen gemäß `IMPLEMENTATION_PLAN.md` §14.
-Stand: 2026-10-23. Aktualisiert nach jeder Phase (Code → Tests → Typecheck → Dokumentation).
+Stand: 2026-12-24. Aktualisiert nach jeder Phase (Code → Tests → Typecheck → Dokumentation).
 
 ## Gesamtstatus
 
@@ -17,7 +17,8 @@ Stand: 2026-10-23. Aktualisiert nach jeder Phase (Code → Tests → Typecheck �
 | H | DevDeck CLI ✅ · Claude-/Codex-Launcher | ✅ abgeschlossen (`devdeck claude\|codex` startet den Agent im Workspace mit Kontext + Session) |
 | I | Backups, Restore, Retention | ✅ System-Backup, Verify, Retention, Scheduler, Terminal-Restore; Projekt-Backups (Tab „Backups“/„Backup-Log“, Agent 0.16.0, UI-Restore nur mit Texteingabe) |
 | K | Betrieb: Monitoring (Ampel je Projekt, Agent 0.18.0), Backup-Replikation auf eine zweite Maschine (Agent 0.17.0), Remote-Desktop im Browser (VNC/noVNC, Agent 0.19.0), Patch-Installation, Projekt löschen, Workspace-Push und Zusammenführen (Agent 0.19.2) | ✅ abgeschlossen (Details: CHANGELOG.md) |
-| J | Service-Integrationen (Konnektoren) | ⏳ Interface + GitHub, Vercel, Supabase fertig; GitLab, Brevo, Apple, Google Play, IONOS offen |
+| L | Alarme und Server-Wächter, Server-Update mit Probestart, Claude-Live-Status (Agent 0.22.0), Agent-Installer für Windows/macOS (Agent 0.23.0), Tests auf Windows und im Browser | ✅ abgeschlossen (Details: CHANGELOG.md) |
+| J | Service-Integrationen (Konnektoren) | ⏳ Interface + GitHub, Vercel, Supabase fertig; Apple/Google Play über den Tab „Apps“; GitLab, Brevo, IONOS offen |
 
 ## Review & Vervollständigung – 2026-10-08
 
@@ -129,8 +130,8 @@ Tests: 83/83 grün (`npm test`), `tsc -b` sauber. Neue Tests:
   Scheduler im Server. Projekt-Backups: `services/projectBackups.ts`, `routes/projectBackups.ts`, Agent `backup/*` und Aktionen `backup.*`;
   Restore im Projekt nur für Owner mit Browser-Sitzung und Eingabe „Restore starten“ (System-Restore bleibt Terminal-only).
 - **J:** Connector-Interface + GitHub (`services/connectors/`, Migration v7, Tab „Integrationen“).
-  Offen: GitLab, Brevo, Apple, Google Play, IONOS.
-- **Sessions-Scan:** Agent-Scanner für Claude-Code-Transcripts (nur Metadaten), `POST /api/agent/sessions/import`, Migration v8, Agent 0.3.0. Offen: Hooks für Live-Status (siehe ROADMAP.md).
+  Offen: siehe ROADMAP.md.
+- **Sessions-Scan:** Agent-Scanner für Claude-Code-Transcripts (nur Metadaten), `POST /api/agent/sessions/import`, Migration v8, Agent 0.3.0.
 - **Update-Automatisierung:** System-Seite (Server-Update-Knopf inkl. Agents, optionales nächtliches Auto-Update, Rückabwicklung bei Fehlern), Auto-Merge für PRs.
 - CI: Dependabot und `npm audit`-Job.
 

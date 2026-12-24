@@ -20,19 +20,23 @@
 - [x] Auto-Merge für Pull Requests
 - [x] Deploy pro Workspace (systemd-Benutzerdienste neu starten, Gesundheitsprüfung, Rücknahme)
 - [x] Coding Sessions aus Claude Code automatisch erfassen (Transcript-Scanner im Agent)
-
-## Offen
-
 - [x] Architektur-Karte: Live-Daten – Supabase (Status/Größe/Region), Vercel (Deployments/Domains)
-- [ ] Architektur-Karte: Live-Daten IONOS (P3)
-- [ ] Phase J: Service-Integrationen (Konnektoren)
-- [ ] Konnektor GitLab (P2)
 - [x] Projektbezogene Backups (Supabase DB/Storage, PostgreSQL, SQLite, Ordner) mit Zeitplan, Aufbewahrung, Backup-Log und geschütztem Restore
 - [x] Konnektor Supabase (nur lesend)
 - [x] Konnektor Vercel (nur lesend)
-- [ ] Konnektor Brevo (P1)
-- [ ] Konnektoren Apple App Store und Google Play (P1)
-- [ ] Konnektor IONOS (P1)
-- [ ] Claude-Code-Hooks (SessionStart/SessionEnd) für Live-Status laufender Sessions (P4)
-- [ ] Agent als installierbares Paket (`devdeck-agent`-Kommando, Windows/macOS-Installer) (P3)
-- [ ] Phase 9: Optionale DevDeck AI – muss mit AI = disabled voll funktionieren (P1)
+- [x] Apps-Tab mit Versionen aus App Store und Google Play (automatischer Abgleich)
+- [x] „Ausrollen“: Push, Pull Request, Merge und Deploy mit einem Knopf
+- [x] Alarme per Telegram und E-Mail, Server-Wächter auf einer zweiten Maschine
+- [x] Server-Update mit Probestart und automatischer Rückkehr zum alten Code
+- [x] Claude-Code-Hooks (SessionStart/SessionEnd) für Live-Status laufender Sessions
+- [x] Agent als installierbares Paket (Setup.exe für Windows, .pkg für macOS)
+- [x] Tests auf Windows und im echten Browser in der CI
+
+## Offen
+
+- [ ] HTTPS und stärkere Anmeldung (zweiter Faktor) (P1)
+- [ ] Backup-Absicherung: regelmäßiger Restore-Test durch einen Menschen mit Protokoll (P1)
+- [ ] Konnektor Brevo (P2)
+- [ ] Konnektor GitLab (P3)
+- [ ] Konnektor IONOS, auch als Live-Daten in der Architektur-Karte (P3)
+- [ ] Phase 9: Optionale DevDeck AI – muss mit AI = disabled voll funktionieren (P4)

@@ -16,8 +16,8 @@ export async function renderHelp(el) {
           <li><strong>DevDeck Server</strong> (diese Weboberfläche) – zentrale Datenbank, Rechte, Vault, Audit-Log.</li>
           <li><strong>DevDeck Agent</strong> – läuft auf jedem Entwicklungsrechner, führt ausschließlich fest
             definierte Aktionen aus; freie Befehle nur, wenn du die Maschine lokal dafür freischaltest.</li>
-          <li><strong>DevDeck CLI</strong> – geplante lokale Kommandozeile für Entwickler und Coding Agents
-            (Claude Code, Codex). Noch nicht ausgeliefert.</li>
+          <li><strong>DevDeck CLI</strong> – lokale Kommandozeile für Entwickler und Coding Agents
+            (z. B. <code>devdeck claude</code>, <code>devdeck env run</code>), Teil des DevDeck-Repositorys: <code>node packages/cli/dist/index.js help</code>.</li>
         </ul>`,
     },
     {
@@ -467,7 +467,7 @@ npm run build</pre>
           <li><strong>Server aktualisieren:</strong> in DevDeck unter <em>System</em> auf „Server aktualisieren“ klicken.
             Der neue Stand wird vorher mit einer Kopie der Datenbank zur Probe gestartet; startet er danach dreimal nicht, geht DevDeck von selbst auf den vorherigen Code zurück.
             Ein Backup wird automatisch erstellt, der neueste Stand von <code>main</code> geholt, gebaut und der Server
-            neu gestartet (wenige Sekunden). Mit dem Häkchen „auch alle Agents aktualisieren“ (Standard) holen sich danach
+            neu gestartet (wenige Sekunden). Mit dem Schalter „auch alle Agents aktualisieren“ (Standard: an) holen sich danach
             alle online befindlichen Agents den neuen Stand selbst (Fast-Forward-Pull, Build, Neustart) – ein Klick für alles.
             Schlägt etwas fehl, bleibt der alte Stand aktiv. Das geht von jeder Maschine aus, die in DevDeck angemeldet ist.</li>
           <li><strong>Projekt-Workspaces</strong> mit <em>Sync</em> (<code>devdeck sync</code>) auf den neuen Stand bringen.
