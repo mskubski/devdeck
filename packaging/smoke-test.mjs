@@ -12,7 +12,7 @@ import path from 'node:path';
 if (!process.env.CI) throw new Error('Nur für CI-Maschinen gedacht');
 const [platform, installer] = process.argv.slice(2);
 const windows = platform === 'win32';
-const root = windows ? path.join(process.env.LOCALAPPDATA, 'Programs', 'DevDeckAgent') : path.join(os.homedir(), 'Library', 'DevDeckAgent');
+const root = windows ? path.join(process.env.LOCALAPPDATA, 'Programs', 'Dev Deck Agent') : path.join(os.homedir(), 'Library', 'DevDeckAgent');
 const node = path.join(root, windows ? 'node.exe' : 'node');
 const entry = path.join(root, 'packages', 'agent', 'dist', 'index.js');
 const config = path.join(os.homedir(), '.devdeck', 'agent.json');
@@ -47,7 +47,7 @@ const run = (file, args) => new Promise((resolve) => {
   p.on('exit', (c) => { clearTimeout(timer); resolve(c); });
 });
 const install = (extra = []) => (windows
-  ? run(path.resolve(installer), ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', `/LOG=${setupLog}`, ...extra])
+  ? run(path.resolve(installer), ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', `/LOG=${setupLog}`, `/DIR=${root}`, ...extra])
   : run('installer', ['-pkg', path.resolve(installer), '-target', 'CurrentUserHomeDirectory']));
 
 assert((await install(windows ? [`/CODE=${code}`, '/NAME=Test PC'] : [])) === 0, 'Installation läuft durch');
@@ -71,6 +71,15 @@ contacts = 0;
 assert((await install()) === 0, 'erneute Installation über den laufenden Agent');
 await until(() => contacts > 0, 'Agent läuft wieder');
 assert(enrolls.length === 1 && JSON.parse(before).machineToken === JSON.parse(fs.readFileSync(config, 'utf8')).machineToken, 'Anmeldung blieb erhalten');
+
+if (windows) {
+  // Den Autostart-Eintrag so ausführen, wie Windows es bei der Anmeldung tut (Ordner mit Leerzeichen)
+  assert((await run(node, [entry, 'stop'])) === 0, 'Agent beendet');
+  const value = execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run', '/v', 'DevDeckAgent'], { encoding: 'utf8' }).split('REG_SZ')[1].trim();
+  contacts = 0;
+  spawn('powershell.exe', [value.replace(/^powershell\.exe /, '')], { windowsVerbatimArguments: true, stdio: 'ignore' });
+  await until(() => contacts > 0, 'Autostart-Eintrag startet den Agent');
+}
 
 assert((await (windows ? run(path.join(root, 'unins000.exe'), ['/VERYSILENT', '/SUPPRESSMSGBOXES']) : run('bash', [path.join(root, 'deinstallieren.command')]))) === 0, 'Deinstallation');
 await until(() => !fs.existsSync(node), 'Programmdateien entfernt');
