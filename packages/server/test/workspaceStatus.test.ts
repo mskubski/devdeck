@@ -124,7 +124,7 @@ describe('Agent-Diagnose und Update-Verifikation', () => {
 
   it('warnt, wenn ein „erfolgreiches“ Update nicht ankommt (Agent läuft noch mit alter Version)', async () => {
     const finished = new Date(Date.now() - 10 * 60_000).toISOString();
-    srv.ctx.db.run(`UPDATE machines SET agent_version = '0.4.0' WHERE id = ?`, machineId);
+    srv.ctx.db.run(`UPDATE machines SET agent_version = '0.4.0', agent_status = 'online' WHERE id = ?`, machineId);
     srv.ctx.db.run(
       `INSERT INTO agent_commands (id, machine_id, action, payload_json, status, created_at, finished_at, result_json)
        VALUES ('u1', ?, 'agent.update', '{}', 'done', ?, ?, ?)`,
@@ -132,6 +132,12 @@ describe('Agent-Diagnose und Update-Verifikation', () => {
     );
     expect((await machine()).update_warning).toContain('0.7.0');
     srv.ctx.db.run(`UPDATE machines SET agent_version = '0.7.0' WHERE id = ?`, machineId);
+    expect((await machine()).update_warning).toBeNull();
+    // Nach dem Update nicht wieder gemeldet: offline, letzter Kontakt vor bzw. kurz nach dem Update
+    srv.ctx.db.run(`UPDATE machines SET agent_version = '0.4.0', agent_status = 'offline', last_seen_at = ? WHERE id = ?`, finished, machineId);
+    expect((await machine()).update_warning).toContain('nicht mehr gemeldet');
+    // Später wieder gemeldet und dann ausgeschaltet: kein Update-Problem
+    srv.ctx.db.run(`UPDATE machines SET agent_version = '0.7.0', last_seen_at = ? WHERE id = ?`, new Date(Date.now() - 5 * 60_000).toISOString(), machineId);
     expect((await machine()).update_warning).toBeNull();
     // frisches Update: Agent hat noch Zeit zum Neustart
     srv.ctx.db.run(`UPDATE machines SET agent_version = '0.4.0' WHERE id = ?`, machineId);

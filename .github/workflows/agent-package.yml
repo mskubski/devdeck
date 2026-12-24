@@ -1,7 +1,8 @@
 name: Agent-Pakete
 
 # Baut Setup.exe und .pkg mit eigenem Node.js und probiert sie auf echten Maschinen aus.
-# Veröffentlicht wird nur auf main und nur, wenn es für die Agent-Version (CURRENT_AGENT_VERSION) noch keine Release gibt.
+# Veröffentlicht wird nur auf main und nur, was in der Release zur Agent-Version (CURRENT_AGENT_VERSION) noch fehlt. Findet GitHub keine
+# freie Mac-Maschine, erscheint Windows trotzdem; macOS folgt beim nächsten Push auf main oder über „Re-run failed jobs“.
 on:
   push:
     branches: [main]
@@ -20,7 +21,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
-      build: ${{ steps.v.outputs.build }}
+      windows: ${{ steps.v.outputs.windows }}
+      macos: ${{ steps.v.outputs.macos }}
     steps:
       - uses: actions/checkout@v4
       - id: v
@@ -29,14 +31,18 @@ jobs:
         run: |
           VERSION=$(sed -nE "s/^export const CURRENT_AGENT_VERSION = '([0-9.]+)';.*/\1/p" packages/shared/src/protocol.ts)
           test -n "$VERSION"
-          BUILD=true
-          if [ "$GITHUB_EVENT_NAME" = push ] && gh release view "agent-v$VERSION" >/dev/null 2>&1; then BUILD=false; fi
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
-          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          ASSETS=""
+          if [ "$GITHUB_EVENT_NAME" = push ]; then ASSETS=$(gh release view "agent-v$VERSION" --json assets -q '.assets[].name' 2>/dev/null || true); fi
+          missing() { for f in "$@"; do grep -qxF "$f" <<< "$ASSETS" || { echo true; return; }; done; echo false; }
+          {
+            echo "version=$VERSION"
+            echo "windows=$(missing DevDeck-Agent-Setup.exe devdeck-agent-win32-x64.tar.gz)"
+            echo "macos=$(missing DevDeck-Agent-macOS-arm64.pkg DevDeck-Agent-macOS-x64.pkg devdeck-agent-darwin-arm64.tar.gz devdeck-agent-darwin-x64.tar.gz)"
+          } >> "$GITHUB_OUTPUT"
 
   windows:
     needs: version
-    if: needs.version.outputs.build == 'true'
+    if: needs.version.outputs.windows == 'true'
     runs-on: windows-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -68,7 +74,7 @@ jobs:
 
   macos:
     needs: version
-    if: needs.version.outputs.build == 'true'
+    if: needs.version.outputs.macos == 'true'
     runs-on: macos-latest
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -97,7 +103,7 @@ jobs:
 
   publish:
     needs: [version, windows, macos]
-    if: github.event_name == 'push' && needs.version.outputs.build == 'true'
+    if: ${{ !cancelled() && github.event_name == 'push' && (needs.windows.result == 'success' || needs.macos.result == 'success') }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -117,8 +123,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.version.outputs.version }}
         run: |
+          TAG="agent-v$VERSION"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            # Nur Fehlendes ergänzen; das Verzeichnis muss auch die schon veröffentlichten Pakete nennen
+            gh release download "$TAG" --pattern 'devdeck-agent-*.tar.gz' --dir release --skip-existing
+            node packaging/manifest.mjs release
+            gh release upload "$TAG" release/* --clobber
+            exit 0
+          fi
           node packaging/manifest.mjs release
-          gh release create "agent-v$VERSION" release/* --target "$GITHUB_SHA" --latest --title "DevDeck Agent $VERSION" --notes "Installationspakete für den DevDeck Agent mit eigenem Node.js.
+          gh release create "$TAG" release/* --target "$GITHUB_SHA" --latest --title "DevDeck Agent $VERSION" --notes "Installationspakete für den DevDeck Agent mit eigenem Node.js.
 
           - **Windows:** DevDeck-Agent-Setup.exe
           - **macOS mit Apple-Chip:** DevDeck-Agent-macOS-arm64.pkg
