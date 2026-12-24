@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Router, type Request } from 'express';
-import {
+import { LIVE_SESSION_REPORTS,
   AGENT_PROTOCOL_VERSION,
   AppError,
   type EnrollRequest,
@@ -11,6 +11,7 @@ import { Backoff, clip, sendRateLimited } from '../services/rateLimit.js';
 import type { AppContext } from '../context.js';
 import { requireAgent } from '../auth/middleware.js';
 import { generateToken, hashToken } from '../auth/tokens.js';
+import { liveStateOf } from '../services/liveSessions.js';
 import { audit } from '../services/audit.js';
 import { watchdogForHeartbeat } from '../services/alerts/watchdog.js';
 import { VaultService } from '../vault/vault.js';
@@ -615,7 +616,10 @@ export function agentRoutes(ctx: AppContext): Router {
           skipped++;
           continue;
         }
-        const active = Date.now() - Date.parse(lastActivity) < ACTIVE_MS;
+        // Hat der Hook das Ende gemeldet, gilt das (bis neue Aktivität kommt); sonst zählt die letzte Aktivität
+        const live = db.get<{ live_state: string | null; live_at: string | null }>('SELECT live_state, live_at FROM coding_sessions WHERE machine_id = ? AND external_id = ?', machine.id, externalId);
+        const ended = live?.live_state === 'ended' && Date.parse(lastActivity) <= Date.parse(live.live_at ?? '') + 60_000;
+        const active = !ended && (Date.now() - Date.parse(lastActivity) < ACTIVE_MS || (live !== undefined && liveStateOf({ ...live, last_activity_at: lastActivity }) !== null));
         const status = active ? 'open' : 'closed';
         const endedAt = active ? null : lastActivity;
         const count = Number.isFinite(Number(item.message_count)) ? Math.max(0, Math.floor(Number(item.message_count))) : null;
@@ -664,6 +668,39 @@ export function agentRoutes(ctx: AppContext): Router {
         }
       }
       res.json({ data: { created, updated, skipped } });
+    }),
+  );
+
+  // Live-Status einer Claude-Code-Session (aus den Hooks im Workspace): nur Kennung, Zustand und Zeit – nie Inhalte
+  router.post(
+    '/sessions/live',
+    asyncHandler(async (req, res) => {
+      const machine = req.machine!;
+      const externalId = req.body?.external_id;
+      const state = LIVE_SESSION_REPORTS.find((s) => s === req.body?.state);
+      if (typeof externalId !== 'string' || !/^[A-Za-z0-9_-]{1,100}$/.test(externalId) || !state) throw new AppError('VALIDATION', 'external_id oder state ungültig');
+      const ws = db.get<{ id: string; project_id: string }>(
+        'SELECT id, project_id FROM workspaces WHERE id = ? AND machine_id = ? AND project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL AND claude_hooks = 1)',
+        typeof req.body?.workspace_id === 'string' ? req.body.workspace_id : '',
+        machine.id,
+      );
+      if (!ws) throw new AppError('NOT_FOUND', 'Workspace nicht gefunden');
+      const now = new Date().toISOString();
+      const closed = state === 'ended';
+      const changed = db.run(
+        `UPDATE coding_sessions SET live_state = ?, live_at = ?, status = ?, ended_at = ?, last_activity_at = CASE WHEN ? = 'working' THEN ? ELSE last_activity_at END
+         WHERE machine_id = ? AND external_id = ?`,
+        state, now, closed ? 'closed' : 'open', closed ? now : null, state, now, machine.id, externalId,
+      ).changes;
+      // Eine Session, in der nie etwas geschrieben wurde, gar nicht erst anlegen
+      if (!changed && state === 'working') {
+        db.run(
+          `INSERT INTO coding_sessions (id, project_id, workspace_id, machine_id, user_id, agent_name, started_at, status, source, external_id, last_activity_at, live_state, live_at)
+           VALUES (?, ?, ?, ?, ?, 'claude', ?, 'open', 'claude-code', ?, ?, ?, ?)`,
+          randomUUID(), ws.project_id, ws.id, machine.id, machine.owner_user_id, now, externalId, now, state, now,
+        );
+      }
+      res.json({ data: { ok: true } });
     }),
   );
 

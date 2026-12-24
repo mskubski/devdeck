@@ -4,6 +4,7 @@ import { AppError } from '@devdeck/shared';
 import type { AgentConfig } from './config.js';
 import { getAction } from './actions/index.js';
 import { ServerClient } from './client.js';
+import { LiveSessions } from './liveSessions.js';
 import { log } from './logger.js';
 
 /** Nur was die DevDeck CLI braucht – alles andere (Backups, Befehle, Updates …) läuft ausschließlich über den Server mit dessen Rechteprüfung. */
@@ -48,6 +49,7 @@ export function startLocalApi(config: AgentConfig): { server: http.Server; liste
     config.localToken = randomBytes(24).toString('base64url');
   }
   const client = new ServerClient(config);
+  const live = new LiveSessions(client);
 
   const handle = async (req: http.IncomingMessage): Promise<{ status: number; body: unknown }> => {
     const fail = (status: number, code: string, message: string) => ({ status, body: { error: { code, message } } });
@@ -59,6 +61,9 @@ export function startLocalApi(config: AgentConfig): { server: http.Server; liste
         status: 200,
         body: { enrolled: Boolean(config.machineToken), machine_id: config.machineId, server_url: config.serverUrl, workspace_root: config.workspaceRoot, actions: LOCAL_ACTIONS },
       };
+    }
+    if (pathname === '/hooks/claude' && req.method === 'POST') {
+      return live.handle(await readBody(req)) ? { status: 200, body: { data: { ok: true } } } : fail(400, 'VALIDATION', 'Ereignis ungültig');
     }
     const match = /^\/actions\/([a-z_.]+)$/.exec(pathname);
     if (!match || req.method !== 'POST') return fail(404, 'NOT_FOUND', 'Unbekannter lokaler Endpunkt');
@@ -101,6 +106,7 @@ export function startLocalApi(config: AgentConfig): { server: http.Server; liste
       }),
     close: () =>
       new Promise<void>((resolve) => {
+        live.stop();
         if (!server.listening) return resolve();
         server.close(() => resolve());
         server.closeAllConnections();

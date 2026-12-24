@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AppError } from '@devdeck/shared';
 import { registerAction } from './index.js';
+import { applyHooksFromPayload } from './claudeHooksStep.js';
 import { envLine } from './envRefresh.js';
 import { resolveWorkspacePath } from './workspaceStatus.js';
 import { loadManifest } from '../manifest.js';
@@ -177,6 +178,9 @@ registerAction('workspace.provision', async (ctx) => {
       ? step('context')
       : step('context', 'Context-Endpunkt nicht verfügbar – übersprungen'),
   );
+
+  const claudeHooks = await applyHooksFromPayload(workspacePath, ctx.payload);
+  if (claudeHooks) steps.push(step('claude_hooks', claudeHooks));
 
   // --- 7) Workspace Readiness ---
   const finalState = await gitStatus(workspacePath);

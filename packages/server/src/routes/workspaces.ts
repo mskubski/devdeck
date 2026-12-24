@@ -130,10 +130,13 @@ export function workspaceRoutes(ctx: AppContext): Router {
           'Bitte zuerst aktualisieren: Maschinen → „Agent updaten“ oder System → „Server aktualisieren“ (mit „Agents mit aktualisieren“).',
       );
     }
+    const hooks = action === 'workspace.sync' || action === 'workspace.provision'
+      ? { claude_hooks: db.get<{ claude_hooks: number }>('SELECT claude_hooks FROM projects WHERE id = ?', workspace.project_id)?.claude_hooks !== 0 }
+      : {};
     return enqueueCommand(db, {
       machineId: workspace.machine_id,
       action,
-      payload: { workspace_id: workspace.id, local_path: workspace.local_path, ...payload },
+      payload: { workspace_id: workspace.id, local_path: workspace.local_path, ...hooks, ...payload },
       requestedBy,
     });
   }

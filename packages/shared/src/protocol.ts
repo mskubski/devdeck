@@ -32,7 +32,7 @@ export const AGENT_ACTIONS = [
 ] as const;
 
 /** Aktuelle Agent-Version; ältere Agenten kennen neuere Aktionen nicht und gelten als veraltet. */
-export const CURRENT_AGENT_VERSION = '0.21.0';
+export const CURRENT_AGENT_VERSION = '0.22.0';
 
 function versionParts(v: string): number[] {
   return v.split('.').map((p) => Number.parseInt(p, 10) || 0);
@@ -76,6 +76,8 @@ export const MIN_AGENT_VERSION_FOR_ACTION: Partial<Record<string, string>> = {
   'command.run': '0.20.0',
   // keine Aktion, sondern Teil des Heartbeats: Server-Wächter
   watchdog: '0.21.0',
+  // Claude-Hooks beim Sync/Provisionieren eintragen
+  claude_hooks: '0.22.0',
 };
 
 export function agentSupportsAction(version: string | null | undefined, action: string): boolean {
@@ -89,6 +91,10 @@ export function supportsSelfUpdate(version: string | null | undefined): boolean 
   if (!version) return false;
   return compareVersions(version, MIN_SELF_UPDATE_VERSION) >= 0;
 }
+
+/** Live-Status einer Claude-Code-Session: arbeitet, wartet auf eine Freigabe/Antwort oder ist bereit für die nächste Eingabe. */
+export type LiveSessionState = 'working' | 'waiting' | 'ready';
+export const LIVE_SESSION_REPORTS = ['working', 'waiting', 'ready', 'ended'] as const;
 
 /** Höchstzahl Updates je Installationsauftrag und erlaubtes Format einer Update-Kennung (kein Bindestrich am Anfang → keine Optionen). */
 export const MAX_PATCH_INSTALL_IDS = 100;

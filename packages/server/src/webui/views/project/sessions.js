@@ -1,8 +1,9 @@
 import { get, post } from '../../lib/api.js';
-import { $, $$, esc, badge, fmtDate, toast, formModal, closeModal } from '../../lib/ui.js';
+import { $, $$, esc, badge, fmtDate, toast, formModal, closeModal, refreshLater } from '../../lib/ui.js';
 import { roleAtLeast } from '../../lib/roles.js';
 import { state } from '../../lib/api.js';
 import { icon } from '../../lib/icons.js';
+import { liveBadge } from '../../lib/liveState.js';
 
 /** Nur https://-Links als href zulassen (kein javascript:/data:/http:). */
 function safeHttpsUrl(value) {
@@ -44,7 +45,7 @@ export async function renderSessions(el, project) {
           ${safeHttpsUrl(s.pr_url) ? `· <a href="${esc(safeHttpsUrl(s.pr_url))}" target="_blank" rel="noopener noreferrer">PR</a>` : ''}</span>
       </td>
       <td class="muted text-sm">${s.source === 'claude-code' ? 'Claude Code (automatisch)' : 'DevDeck'}</td>
-      <td>${badge(s.status === 'open' ? 'läuft' : 'beendet', s.status === 'open' ? 'warn' : 'ok')}</td>
+      <td>${liveBadge(s.live, s.live_at) || badge(s.status === 'open' ? 'läuft' : 'beendet', s.status === 'open' ? 'warn' : 'ok')}</td>
       <td class="muted text-sm">${fmtDate(s.started_at)}</td>
       <td class="muted text-sm">${s.ended_at ? fmtDate(s.ended_at) : '–'}</td>
       <td class="actions">
@@ -68,6 +69,9 @@ export async function renderSessions(el, project) {
         </table>
       </div>
     </div>`;
+
+  // Solange eine Session läuft, bleibt der Status von selbst aktuell
+  if (sessions.some((s) => s.live)) refreshLater(el, () => renderSessions(el, project), 15_000);
 
   $('#btn-new-session', el)?.addEventListener('click', async () => {
     await formModal({

@@ -94,6 +94,15 @@ export async function renderHelp(el) {
         </ul>`,
     },
     {
+      id: 'claude-live',
+      icon: 'code',
+      title: 'Live-Status von Claude Code',
+      body: `
+        <p>Dashboard und Tab <em>Sessions</em> zeigen, ob Claude gerade <strong>arbeitet</strong>, <strong>auf dich wartet</strong> oder <strong>bereit</strong> ist (Agent ab 0.22.0).
+        Dafür trägt DevDeck beim <em>Sync</em> Hooks in <span class="mono">.claude/settings.local.json</span> des Workspaces ein; vorhandene Einträge bleiben, eingecheckt wird die Datei nie.
+        Übertragen werden nur Kennung und Zustand, keine Inhalte. Abschalten: Projekt → <em>Bearbeiten</em>, danach einmal syncen.</p>`,
+    },
+    {
       id: 'projekt-tabs',
       icon: 'layers',
       title: 'Die Tabs eines Projekts',

@@ -39,6 +39,7 @@ function toProjectDto(p: ProjectRecord, role?: ProjectRole): ProjectDto {
     default_branch: p.default_branch,
     created_at: p.created_at,
     archived_at: p.archived_at,
+    claude_hooks: p.claude_hooks !== 0,
     ...(role ? { role } : {}),
   };
 }
@@ -112,6 +113,7 @@ export function projectRoutes(ctx: AppContext): Router {
         created_at: now,
         updated_at: now,
         archived_at: null,
+        claude_hooks: 1,
       };
       db.transaction(() => {
         db.run(
@@ -169,6 +171,7 @@ export function projectRoutes(ctx: AppContext): Router {
       const repoRemote = optionalString(req.body, 'repo_remote', 500);
       const defaultBranch = optionalString(req.body, 'default_branch', 100);
       const archived = req.body?.archived;
+      const claudeHooks = typeof req.body?.claude_hooks === 'boolean' ? Number(req.body.claude_hooks) : null;
 
       if (archived === true) requireConfirmation(req.body);
 
@@ -178,6 +181,7 @@ export function projectRoutes(ctx: AppContext): Router {
            description = COALESCE(?, description),
            repo_remote = COALESCE(?, repo_remote),
            default_branch = COALESCE(?, default_branch),
+           claude_hooks = COALESCE(?, claude_hooks),
            archived_at = CASE ? WHEN 'keep' THEN archived_at WHEN 'archive' THEN COALESCE(archived_at, ?) ELSE NULL END,
            updated_at = ?
          WHERE id = ?`,
@@ -185,6 +189,7 @@ export function projectRoutes(ctx: AppContext): Router {
         description,
         repoRemote,
         defaultBranch,
+        claudeHooks,
         archived === true ? 'archive' : archived === false ? 'restore' : 'keep', // ohne Angabe bleibt ein archiviertes Projekt archiviert
         new Date().toISOString(),
         new Date().toISOString(),

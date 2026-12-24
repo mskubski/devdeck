@@ -279,6 +279,15 @@ Unter **Alarme** (nur Admins) legst du fest, wohin DevDeck Probleme meldet:
 - **Was gemeldet wird:** Ausfälle und Warnungen aus dem Monitoring, fehlgeschlagene oder überfällige Backups, fehlgeschlagene Kopien, Sicherheitsupdates, ein fehlgeschlagenes Server-Update und Maschinen, die länger als fünf Minuten offline sind (je Maschine schaltbar). Neue Probleme kommen nach zwei Minuten gesammelt in einer Nachricht, Fehler werden täglich wiederholt, und wenn alles wieder läuft, kommt eine Entwarnung.
 - **Server-Wächter:** Fällt der DevDeck-Server selbst aus, meldet das der Agent einer anderen Maschine (ab Agent 0.21.0). Wähle eine Maschine, die immer läuft und im selben Netz bleibt – ein Laptop unterwegs würde Fehlalarme auslösen. Der Bot-Token liegt dort in `~/.devdeck/watchdog.json` (nur für den Benutzer lesbar) und wird gelöscht, sobald du den Wächter ausschaltest. Ohne HTTPS geht er dabei einmal unverschlüsselt durch dein Netz.
 
+## 7d-3. Live-Status von Claude Code
+
+Ab Agent 0.22.0 zeigt DevDeck im Dashboard und im Tab **Sessions**, was laufende Claude-Code-Sessions gerade tun: **arbeitet**, **wartet auf dich** (Freigabe oder Frage) oder **bereit**.
+
+- **Einrichten:** Nach dem Agent-Update den Workspace einmal **Syncen**. DevDeck trägt dabei Hooks in `.claude/settings.local.json` ein. Vorhandene Einträge bleiben erhalten; die Datei wird über `.git/info/exclude` von Git ausgenommen. Ist sie im Projekt versioniert, lässt DevDeck sie in Ruhe.
+- **Was übertragen wird:** nur die Session-Kennung und der Zustand – nie Prompts, Antworten oder Dateien.
+- **Abschalten:** Projekt → **Bearbeiten** → „Live-Status von Claude Code“ aus; der nächste Sync entfernt die Einträge wieder.
+- Bereits laufende Claude-Sessions übernehmen die Hooks unter Umständen erst nach einem Neustart der Session.
+
 ## 7e. Dashboard (Startseite)
 
 Nach der Anmeldung öffnet DevDeck das **Dashboard** (Menü ganz oben). Es zeigt oben Kacheln für Projekte, Maschinen, Monitoring und Backups (Admins zusätzlich den Server-Stand), darunter **„Braucht Aufmerksamkeit“** mit allem, was Handlungsbedarf hat, sowie Tabellen zu Projekten (Version, Code-Stand, offene Tasks, Monitoring, Backup), Maschinen, Backups (letzter und nächster Lauf) und Monitoring-Problemen. Jede Zeile ist ein Link in den passenden Bereich. Nicht-Admins sehen nur ihre eigenen Projekte und Maschinen. Die Ansicht aktualisiert sich alle 60 Sekunden oder per „Aktualisieren“.

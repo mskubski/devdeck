@@ -1,3 +1,4 @@
+import { liveSessions, type LiveSession } from './liveSessions.js';
 import { isAgentOutdated, nextScheduledRun, normalizeBackupSchedule, type BackupSchedule } from '@devdeck/shared';
 import type { AppContext } from '../context.js';
 import { appSummaries, type AppSummary } from './projectApps.js';
@@ -106,6 +107,8 @@ export interface DashboardDto {
     backup_problems: number;
   };
   attention: DashboardAttention[];
+  /** Laufende Claude-Code-Sessions (Live-Status über Hooks) */
+  claude_sessions: LiveSession[];
   projects: DashboardProject[];
   machines: DashboardMachine[];
   backups: {
@@ -494,6 +497,7 @@ export function buildDashboard(ctx: AppContext, user: { id: string; system_role:
       backup_problems: jobs.filter(isProblem).length + (system && system.last_status === 'failed' ? 1 : 0),
     },
     attention: attention.slice(0, cap),
+    claude_sessions: liveSessions(db, new Set(ids), now.getTime()),
     projects,
     machines,
     backups: { system, jobs: [...jobs].sort((a, b) => Number(isProblem(b)) - Number(isProblem(a))) },

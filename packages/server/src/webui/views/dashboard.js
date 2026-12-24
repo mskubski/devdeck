@@ -1,6 +1,7 @@
 import { get, state } from '../lib/api.js';
 import { $, esc, fmtDate, timeAgo, refreshLater } from '../lib/ui.js';
 import { icon } from '../lib/icons.js';
+import { liveBadge } from '../lib/liveState.js';
 import { appsCell } from './project/apps.js';
 
 /** Dashboard (Startseite): Projekte, Maschinen, Backups und Monitoring auf einen Blick – jede Zeile führt in den passenden Bereich. */
@@ -176,6 +177,13 @@ function render(el, d, admin) {
         <li><a href="${shortHref(m.href)}">${severityDot(m.status === 'error' ? 'bad' : 'warn')}<span class="dash-attn-text"><strong>${esc(m.name)}</strong><span class="muted text-sm"> · ${esc(m.project?.name ?? 'System')}${m.message ? ` · ${esc(m.message)}` : ''}${m.since ? ` · seit ${esc(timeAgo(m.since))}` : ''}</span></span><span class="dash-attn-go">${icon('chevron-right', { size: 16 })}</span></a></li>`).join('')}</ul>`
     : `<p class="muted text-sm">${t.monitors ? 'Alle Monitore sind in Ordnung.' : 'Noch keine Monitore angelegt – im Monitoring lassen sich Vorschläge übernehmen.'}</p>`;
 
+  const claude = d.claude_sessions?.length
+    ? `<div class="card">
+        <div class="card-head"><h2>${icon('code', { size: 18 })} Claude Code</h2><span class="muted text-sm">${d.claude_sessions.length} laufende Session${d.claude_sessions.length === 1 ? '' : 's'}</span></div>
+        <div class="stack">${d.claude_sessions.map((s) => `
+          <a class="link row between" href="${shortHref(s.href)}"><span><strong>${esc(s.project.name)}</strong> <span class="muted text-sm">${esc(s.title ?? 'Claude-Code-Session')}${s.machine ? ` · ${esc(s.machine)}` : ''}</span></span>${liveBadge(s.state, s.since)}</a>`).join('')}</div>
+      </div>`
+    : '';
   el.innerHTML = `
     <div class="page-head">
       <div>
@@ -186,6 +194,7 @@ function render(el, d, admin) {
         <button class="btn ghost" id="dash-refresh" type="button">${icon('refresh', { size: 16 })}Aktualisieren</button></div>
     </div>
     <div class="dash-tiles">${tiles.join('')}</div>
+    ${claude}
     ${attention}
     <div class="card">
       <div class="card-head"><h2>${icon('folder', { size: 18 })} Projekte</h2><a class="link text-sm" href="#/projects">Alle Projekte</a></div>

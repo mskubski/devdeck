@@ -54,6 +54,7 @@ export interface ProjectRecord {
   created_at: string;
   updated_at: string;
   archived_at: string | null;
+  claude_hooks: number;
 }
 
 declare module 'express-serve-static-core' {
@@ -136,7 +137,7 @@ export function loadProject(db: Database, projectId: string): ProjectRecord | nu
   return (
     db.get<ProjectRecord>(
       `SELECT id, name, slug, description, repo_remote, default_branch,
-              created_at, updated_at, archived_at
+              created_at, updated_at, archived_at, claude_hooks
        FROM projects WHERE id = ? AND deleted_at IS NULL`,
       projectId,
     ) ?? null
