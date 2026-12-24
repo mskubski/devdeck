@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -36,7 +37,7 @@ describe('Autostart (Agent)', () => {
     const plist = buildLaunchdPlist('/usr/local/bin/node', '/opt/a&b/index.js', '/opt/a&b');
     expect(plist).toContain('<string>/opt/a&amp;b/index.js</string>');
     expect(plist).toContain('<key>RunAtLoad</key><true/>');
-    expect(buildWindowsRunValue('C:\\n\\node.exe', 'C:\\d\\index.js', 'C:\\d')).toContain("-FilePath 'C:\\n\\node.exe' -ArgumentList 'C:\\d\\index.js','start'");
+    expect(buildWindowsRunValue('C:\\n\\node.exe', 'C:\\d\\index.js', 'C:\\d')).toContain(String.raw`-FilePath 'C:\n\node.exe' -ArgumentList '\"C:\d\index.js\"','start'`);
   });
 
   it('Linux: einschalten legt die Unit an und aktiviert sie ohne den Agent zu starten, ausschalten deaktiviert', async () => {
@@ -63,9 +64,34 @@ describe('Autostart (Agent)', () => {
     await expect(setAutostart(true, env('freebsd' as NodeJS.Platform))).rejects.toThrow(/nicht unterstützt/);
   });
 
-  it('Windows: Zustand wird aus der PowerShell-Ausgabe gelesen', async () => {
-    const e = env('win32');
-    e.run = async () => ({ code: 0, stdout: 'enabled\r\n' });
-    expect((await getAutostart(e)).enabled).toBe(true);
+  it('Windows: setzt, liest und entfernt den Eintrag in der Registrierung', async () => {
+    const e = env('win32', 'C:\\Max M\\DevDeck');
+    let value: string | null = null;
+    e.run = async (_file, args) => {
+      if (args[0] === 'add') value = args[args.indexOf('/d') + 1]!;
+      if (args[0] === 'delete' && value !== null) value = null;
+      else if (args[0] === 'delete') return { code: 1, stdout: '' };
+      return { code: value === null ? 1 : 0, stdout: '' };
+    };
+    expect((await setAutostart(true, e)).enabled).toBe(true);
+    expect(value).toContain('C:\\Max M\\DevDeck');
+    expect((await setAutostart(false, e)).enabled).toBe(false);
+    expect((await setAutostart(false, e)).enabled).toBe(false); // ohne Eintrag kein Fehler
+    e.run = async (_file, args) => ({ code: args[0] === 'query' ? 0 : 1, stdout: '' });
+    await expect(setAutostart(true, e)).rejects.toThrow('Registrierung');
+    await expect(setAutostart(false, e)).rejects.toThrow('Registrierung');
+  });
+
+  it.runIf(process.platform === 'win32')('Windows: der eingetragene Befehl startet auch aus einem Ordner mit Leerzeichen', async () => {
+    const root = path.join(home, 'Max Müller');
+    fs.mkdirSync(root);
+    const entry = path.join(root, 'index.js');
+    const out = path.join(root, 'args.txt');
+    fs.writeFileSync(entry, `require('fs').writeFileSync(${JSON.stringify(out)}, JSON.stringify([process.argv.slice(2), process.cwd()]))`);
+    const value = buildWindowsRunValue(process.execPath, entry, root);
+    spawnSync('powershell.exe', [value.replace(/^powershell\.exe /, '')], { windowsVerbatimArguments: true, windowsHide: true });
+    for (let i = 0; i < 40 && !fs.existsSync(out); i += 1) await new Promise((r) => setTimeout(r, 250));
+    await new Promise((r) => setTimeout(r, 200));
+    expect(JSON.parse(fs.readFileSync(out, 'utf8'))[0]).toEqual(['start']);
   });
 });
