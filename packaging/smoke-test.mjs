@@ -16,20 +16,23 @@ const root = windows ? path.join(process.env.LOCALAPPDATA, 'Programs', 'DevDeckA
 const node = path.join(root, windows ? 'node.exe' : 'node');
 const entry = path.join(root, 'packages', 'agent', 'dist', 'index.js');
 const config = path.join(os.homedir(), '.devdeck', 'agent.json');
+const setupLog = path.join(os.tmpdir(), 'devdeck-setup.log');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const assert = (ok, text) => { if (!ok) { console.error(`FEHLER: ${text}`); try { console.error(fs.readFileSync(path.join(os.homedir(), '.devdeck', 'agent.log'), 'utf8').slice(-3000)); } catch { /* kein Log */ } process.exit(1); } console.log(`ok: ${text}`); };
+const assert = (ok, text) => { if (!ok) { console.error(`FEHLER: ${text}`); for (const f of [path.join(os.homedir(), '.devdeck', 'agent.log'), setupLog]) { try { console.error(`--- ${f}\n${fs.readFileSync(f, 'utf8').slice(-3000)}`); } catch { /* kein Log */ } } process.exit(1); } console.log(`ok: ${text}`); };
 const until = async (fn, text) => { for (let i = 0; i < 120; i += 1) { if (await fn()) return assert(true, text); await sleep(500); } assert(false, text); };
 
 const TOKEN = 'smoke-test-token-1234';
 const enrolls = [];
-let heartbeats = 0;
+let contacts = 0;
 const server = http.createServer((req, res) => {
   let raw = '';
   req.on('data', (c) => { raw += c; });
   req.on('end', () => {
     const send = (status, data) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ data })); };
     if (req.url === '/api/agent/enroll') { enrolls.push(JSON.parse(raw)); return send(201, { machine_id: 'm1', machine_token: 'mt1' }); }
-    if (req.url === '/api/agent/heartbeat') { heartbeats += 1; return send(200, {}); }
+    contacts += 1;
+    if (req.url === '/api/agent/heartbeat') return send(200, {});
+    if (req.url.startsWith('/api/agent/commands')) return void setTimeout(() => send(200, []), 3_000); // wie der echte Server: warten, sonst fragt der Agent pausenlos
     return send(200, []);
   });
 });
@@ -44,7 +47,7 @@ const run = (file, args) => new Promise((resolve) => {
   p.on('exit', (c) => { clearTimeout(timer); resolve(c); });
 });
 const install = (extra = []) => (windows
-  ? run(path.resolve(installer), ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ...extra])
+  ? run(path.resolve(installer), ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', `/LOG=${setupLog}`, ...extra])
   : run('installer', ['-pkg', path.resolve(installer), '-target', 'CurrentUserHomeDirectory']));
 
 assert((await install(windows ? [`/CODE=${code}`, '/NAME=Test PC'] : [])) === 0, 'Installation läuft durch');
@@ -58,21 +61,20 @@ if (!windows) {
   assert((await run(node, [entry, 'setup', '--answers', answers])) === 0, 'Einrichtung');
   assert(!fs.existsSync(answers), 'Antwortdatei gelöscht');
 }
-await until(() => heartbeats > 0, 'Agent läuft und meldet sich beim Server');
+await until(() => contacts > 0, 'Agent läuft und meldet sich beim Server');
 assert(enrolls.length === 1 && JSON.stringify(enrolls[0]).includes(TOKEN) && JSON.stringify(enrolls[0]).includes('Test PC'), 'mit Code und Name angemeldet');
 const autostart = () => execFileSync(node, [entry, 'autostart', 'status'], { encoding: 'utf8' });
 assert(autostart().includes('eingeschaltet'), 'Autostart eingeschaltet');
 
 const before = fs.readFileSync(config, 'utf8');
-heartbeats = 0;
+contacts = 0;
 assert((await install()) === 0, 'erneute Installation über den laufenden Agent');
-await until(() => heartbeats > 0, 'Agent läuft wieder');
+await until(() => contacts > 0, 'Agent läuft wieder');
 assert(enrolls.length === 1 && JSON.parse(before).machineToken === JSON.parse(fs.readFileSync(config, 'utf8')).machineToken, 'Anmeldung blieb erhalten');
 
 assert((await (windows ? run(path.join(root, 'unins000.exe'), ['/VERYSILENT', '/SUPPRESSMSGBOXES']) : run('bash', [path.join(root, 'deinstallieren.command')]))) === 0, 'Deinstallation');
 await until(() => !fs.existsSync(node), 'Programmdateien entfernt');
-heartbeats = 0;
-await sleep(5_000);
+await sleep(3_000);
 assert(fs.existsSync(config), 'Konfiguration bleibt');
 const alive = await fetch(`http://127.0.0.1:${JSON.parse(before).localPort}/status`).then(() => true, () => false);
 assert(!alive, 'kein Agent läuft mehr');

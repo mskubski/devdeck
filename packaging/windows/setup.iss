@@ -143,5 +143,6 @@ begin
     Exit;
   end;
   LoadStringFromFile(Answers + '.result', Output);
+  Log('Einrichtung: Code ' + IntToStr(Code) + ', ' + UTF8Decode(Output));
   SuppressibleMsgBox('Das Programm ist installiert, aber die Einrichtung ist fehlgeschlagen:' + #13#10 + #13#10 + UTF8Decode(Output) + #13#10 + #13#10 + 'Danach einfach dieses Setup noch einmal starten.', mbError, MB_OK, IDOK);
 end;

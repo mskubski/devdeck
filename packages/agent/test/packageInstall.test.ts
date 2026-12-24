@@ -50,7 +50,7 @@ describe('Update einer Paket-Installation', () => {
     fs.writeFileSync(path.join(root, 'unins000.exe'), 'bleibt');
     fs.writeFileSync(path.join(root, 'install.json'), JSON.stringify({ kind: 'package', version: '1.0.0', commit: 'alt' }));
     served = {};
-    srv = http.createServer((req, res) => { const b = served[req.url ?? '']; res.writeHead(b ? 200 : 404); res.end(b); });
+    srv = http.createServer((req, res) => { const b = served[req.url ?? '']; res.writeHead(b ? 200 : 404, { Connection: 'close' }); res.end(b); });
     await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
     baseUrl = `http://127.0.0.1:${(srv.address() as AddressInfo).port}`;
   });
