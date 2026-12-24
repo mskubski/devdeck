@@ -20,6 +20,7 @@ import { dirBytes, safeJoin } from './fsutil.js';
 import { backupDirectory, backupPostgres, backupSqlite } from './local.js';
 import { trackJob } from '../jobs.js';
 import { backupSupabase, legacyManifestFields, type SupabaseBackupResult } from './supabase.js';
+import { move } from '../move.js';
 
 /** Pro Job läuft höchstens ein Backup bzw. Restore gleichzeitig. */
 const activeJobs = new Map<string, () => void>();
@@ -215,7 +216,7 @@ export async function createBackup(options: RunOptions, reporter: Reporter): Pro
     const manifest = newManifestBase(jobId, trigger, Math.round(duration * 10) / 10, results, items);
     if (supabase) Object.assign(manifest, legacyManifestFields(supabase.result, supabase.access, partial, duration));
     writeManifest(partial, manifest);
-    fs.renameSync(partial, finalDir);
+    await move(partial, finalDir);
   } catch (err) {
     fs.rmSync(partial, { recursive: true, force: true });
     throw err;

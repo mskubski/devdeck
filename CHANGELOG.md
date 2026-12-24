@@ -14,6 +14,7 @@
 
 ### Fixed
 - Autostart unter Windows: klappt auch in frischen Benutzerprofilen und bei Pfaden mit Leerzeichen (bei Leerzeichen den Schalter einmal aus- und wieder einschalten).
+- Backups unter Windows brechen nicht mehr ab, wenn ein Virenscanner die fertigen Dateien kurz festhält.
 - Backups von Ordnern scheiterten unter Windows, wenn ein `tar` aus Git Bash im Pfad lag; der Agent nimmt jetzt immer das von Windows.
 - Bearbeiten eines archivierten Projekts holte es ungewollt aus dem Archiv.
 - Die lokale Schnittstelle des Agents für die DevDeck CLI wurde nie geöffnet (`devdeck sync` meldete „Agent läuft nicht“). Sie ist nur auf dem eigenen Rechner erreichbar, verlangt immer den lokalen Token und kann nur das, was die CLI braucht.

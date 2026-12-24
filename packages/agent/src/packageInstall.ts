@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { AppError, compareVersions } from '@devdeck/shared';
 import { sanitizedEnv } from './commandPolicy.js';
+import { move } from './move.js';
 import { log } from './logger.js';
 import { tarProgram } from './tar.js';
 
@@ -77,19 +78,6 @@ async function download(url: string, dest: string, sha256: string): Promise<void
   });
   await pipeline(res.body as unknown as AsyncIterable<Uint8Array>, check, fs.createWriteStream(dest, { flags: 'wx' }));
   if (hash.digest('hex') !== sha256) throw new AppError('INTERNAL', 'Agent-Paket verworfen: Die Prüfsumme stimmt nicht');
-}
-
-/** Umbenennen mit Wiederholung: Unter Windows hält ein Virenscanner frische Dateien manchmal kurz offen. */
-async function move(from: string, to: string): Promise<void> {
-  for (let i = 0; ; i += 1) {
-    try {
-      fs.renameSync(from, to);
-      return;
-    } catch (err) {
-      if (i >= 10) throw err;
-      await new Promise((r) => setTimeout(r, 300));
-    }
-  }
 }
 
 /** Neue Dateien an die Stelle der alten setzen; schlägt etwas fehl, kommt alles Bisherige zurück. */

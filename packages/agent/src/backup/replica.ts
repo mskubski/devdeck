@@ -4,6 +4,7 @@ import { AppError, BACKUP_MANIFEST_FILE, isReplicableBundleName, type TransferFi
 import type { ServerClient } from '../client.js';
 import { listFiles, safeJoin, sha256File } from './fsutil.js';
 import { checkTargetDir } from './run.js';
+import { move } from '../move.js';
 
 /**
  * Replikation von Backups (Agent-Seite). Die Kopie läuft über den Server, weil Agenten nur ausgehende Verbindungen aufbauen:
@@ -93,7 +94,7 @@ export async function importBundle(client: ServerClient, p: { replicaId: string;
       fs.mkdirSync(path.dirname(dest), { recursive: true });
       await client.getFile(`${base}/file?path=${encodeURIComponent(f.path)}`, dest, f);
     }
-    fs.renameSync(partial, final);
+    await move(partial, final);
   } catch (err) {
     fs.rmSync(partial, { recursive: true, force: true });
     throw err;
