@@ -22,6 +22,11 @@ components:
     name: GitHub (API, CI, Auto-Merge)
     provider: GitHub
     description: Pull Requests, CI-Prüfung (build-and-test, npm audit) und Auto-Merge nach main; Quelle für Server- und Agent-Updates.
+  - id: telegram
+    kind: service
+    name: Telegram (Alarme)
+    provider: Telegram
+    description: Optionaler Zustellweg für Alarme; auch der Server-Wächter (Agent einer zweiten Maschine) meldet darüber. Alternativ E-Mail über einen frei wählbaren SMTP-Server.
 links:
   - from: repo
     to: debian01
@@ -36,3 +41,6 @@ links:
   - from: dev:debian01
     to: anthropic
     label: Coding-Sessions
+  - from: debian01
+    to: telegram
+    label: Alarme

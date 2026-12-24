@@ -677,6 +677,48 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE machines ADD COLUMN commands_enabled INTEGER NOT NULL DEFAULT 0;
   `,
+  // v30: Alarme (Kanäle, Ereignisse, Zustellung) und Server-Wächter
+  `
+  CREATE TABLE alert_channels (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    type TEXT NOT NULL,
+    enabled INTEGER NOT NULL DEFAULT 1,
+    min_severity TEXT NOT NULL DEFAULT 'warn',
+    config_json TEXT NOT NULL,
+    secret_ref TEXT,
+    last_sent_at TEXT,
+    last_error TEXT,
+    last_error_at TEXT,
+    created_by TEXT REFERENCES users(id),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE alert_events (
+    id TEXT PRIMARY KEY,
+    key TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    title TEXT NOT NULL,
+    detail TEXT NOT NULL,
+    href TEXT NOT NULL,
+    first_seen_at TEXT NOT NULL,
+    last_seen_at TEXT NOT NULL,
+    resolved_at TEXT
+  );
+  CREATE UNIQUE INDEX idx_alert_events_active ON alert_events(key) WHERE resolved_at IS NULL;
+  CREATE INDEX idx_alert_events_resolved ON alert_events(resolved_at);
+  CREATE TABLE alert_deliveries (
+    channel_id TEXT NOT NULL REFERENCES alert_channels(id) ON DELETE CASCADE,
+    event_id TEXT NOT NULL REFERENCES alert_events(id) ON DELETE CASCADE,
+    severity TEXT NOT NULL,
+    sent_at TEXT NOT NULL,
+    resolved_sent_at TEXT,
+    PRIMARY KEY (channel_id, event_id)
+  );
+  -- NULL = automatisch (nur Linux-Maschinen melden „offline“), sonst 0/1
+  ALTER TABLE machines ADD COLUMN alert_offline INTEGER;
+  ALTER TABLE machines ADD COLUMN watchdog_revision TEXT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

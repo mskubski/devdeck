@@ -17,6 +17,8 @@ export interface DashboardAttention {
   title: string;
   detail: string;
   href: string;
+  /** Stabile Kennung des Problems (für Alarme) */
+  key: string;
 }
 
 export type JobState = 'ok' | 'failed' | 'running' | 'never' | 'overdue';
@@ -153,7 +155,8 @@ function parse<T>(json: string | null | undefined, fallback: T): T {
   }
 }
 
-export function buildDashboard(ctx: AppContext, user: { id: string; system_role: string }, now = new Date()): DashboardDto {
+export function buildDashboard(ctx: AppContext, user: { id: string; system_role: string }, now = new Date(), options: { allProblems?: boolean } = {}): DashboardDto {
+  const cap = options.allProblems ? Number.MAX_SAFE_INTEGER : 15;
   const { db } = ctx;
   const isAdmin = user.system_role === 'admin';
   const nowIso = now.toISOString();
@@ -295,7 +298,7 @@ export function buildDashboard(ctx: AppContext, user: { id: string; system_role:
   const problemRows = monitorRows
     .filter((m) => effective(m) === 'error' || effective(m) === 'warn')
     .sort((a, b) => (effective(a) === effective(b) ? 0 : effective(a) === 'error' ? -1 : 1))
-    .slice(0, 15);
+    .slice(0, cap);
   const problemDtos = monitorDtos(ctx, problemRows);
   const monitoringProblems = problemDtos.map((m) => ({
     id: m.id,
@@ -412,22 +415,23 @@ export function buildDashboard(ctx: AppContext, user: { id: string; system_role:
 
   // ── Aufmerksamkeit: das Wichtigste zuerst ──
   const attention: DashboardAttention[] = [];
-  for (const m of monitoringProblems.slice(0, 10)) {
+  for (const m of monitoringProblems.slice(0, options.allProblems ? cap : 10)) {
     attention.push({
       severity: m.status === 'error' ? 'bad' : 'warn',
       kind: 'monitoring',
       title: `${m.status === 'error' ? 'Ausfall' : 'Warnung'}: ${m.name}`,
       detail: [m.project?.name, m.message].filter(Boolean).join(' · '),
       href: m.href,
+      key: `monitor:${m.id}`,
     });
   }
   for (const p of projects) {
     for (const a of p.apps) {
       if (a.store_failed) {
-        attention.push({ severity: 'warn', kind: 'app', title: `Store-Abgleich fehlgeschlagen: ${a.name}`, detail: [p.name, a.store_failed].join(' · '), href: `${p.href}?tab=apps` });
+        attention.push({ severity: 'warn', kind: 'app', title: `Store-Abgleich fehlgeschlagen: ${a.name}`, detail: [p.name, a.store_failed].join(' · '), href: `${p.href}?tab=apps`, key: `app-store:${a.id}` });
       }
       if (a.latest?.status === 'rejected') {
-        attention.push({ severity: 'warn', kind: 'app', title: `App abgelehnt: ${a.name} ${a.latest.version}`, detail: p.name, href: `${p.href}?tab=apps` });
+        attention.push({ severity: 'warn', kind: 'app', title: `App abgelehnt: ${a.name} ${a.latest.version}`, detail: p.name, href: `${p.href}?tab=apps`, key: `app-rejected:${a.id}` });
       }
     }
   }
@@ -438,14 +442,15 @@ export function buildDashboard(ctx: AppContext, user: { id: string; system_role:
       title: j.state === 'failed' ? `Backup fehlgeschlagen: ${j.name}` : `Backup überfällig: ${j.name}`,
       detail: [j.project.name, j.state === 'failed' ? j.last_error : j.next_run_at ? `fällig seit ${j.next_run_at.slice(0, 16).replace('T', ' ')}` : null].filter(Boolean).join(' · '),
       href: j.href,
+      key: `backup:${j.id}`,
     });
   }
   if (system) {
     const ageMs = system.last_success_at ? now.getTime() - Date.parse(system.last_success_at) : Number.POSITIVE_INFINITY;
     if (system.last_status === 'failed') {
-      attention.push({ severity: 'bad', kind: 'backup', title: 'System-Backup fehlgeschlagen', detail: system.last_error ?? '', href: system.href });
+      attention.push({ severity: 'bad', kind: 'backup', title: 'System-Backup fehlgeschlagen', detail: system.last_error ?? '', href: system.href, key: 'backup:system' });
     } else if (ageMs > Math.max(system.interval_hours, 24) * 3_600_000 * 2) {
-      attention.push({ severity: 'warn', kind: 'backup', title: 'Kein aktuelles System-Backup', detail: system.last_success_at ? `letztes erfolgreiches Backup: ${system.last_success_at.slice(0, 16).replace('T', ' ')}` : 'noch nie gesichert', href: system.href });
+      attention.push({ severity: 'warn', kind: 'backup', title: 'Kein aktuelles System-Backup', detail: system.last_success_at ? `letztes erfolgreiches Backup: ${system.last_success_at.slice(0, 16).replace('T', ' ')}` : 'noch nie gesichert', href: system.href, key: 'backup:system' });
     }
   }
   for (const m of machines) {
@@ -456,20 +461,21 @@ export function buildDashboard(ctx: AppContext, user: { id: string; system_role:
         title: `Sicherheitsupdates: ${m.name}`,
         detail: `${m.patches.critical ? `${m.patches.critical} kritisch · ` : ''}${m.patches.security} sicherheitsrelevant${m.patches.reboot_required ? ' · Neustart nötig' : ''}`,
         href: `${m.href}?tab=patches`,
+        key: `patches:${m.id}`,
       });
     }
     if (m.agent_status === 'offline' && m.workspaces > 0) {
-      attention.push({ severity: 'warn', kind: 'machine', title: `Maschine offline: ${m.name}`, detail: m.last_seen_at ? `zuletzt gesehen ${m.last_seen_at.slice(0, 16).replace('T', ' ')}` : 'noch nie gesehen', href: m.href });
+      attention.push({ severity: 'warn', kind: 'machine', title: `Maschine offline: ${m.name}`, detail: m.last_seen_at ? `zuletzt gesehen ${m.last_seen_at.slice(0, 16).replace('T', ' ')}` : 'noch nie gesehen', href: m.href, key: `machine:${m.id}` });
     } else if (m.agent_outdated && m.agent_status === 'online') {
-      attention.push({ severity: 'info', kind: 'agent', title: `Agent veraltet: ${m.name}`, detail: `Version ${m.agent_version ?? 'unbekannt'}`, href: m.href });
+      attention.push({ severity: 'info', kind: 'agent', title: `Agent veraltet: ${m.name}`, detail: `Version ${m.agent_version ?? 'unbekannt'}`, href: m.href, key: `agent:${m.id}` });
     }
   }
   for (const p of projects) {
     if (p.workspaces.blocked > 0) {
-      attention.push({ severity: 'warn', kind: 'workspace', title: `Workspace blockiert: ${p.name}`, detail: `${p.workspaces.blocked} von ${p.workspaces.total}`, href: `${p.href}?tab=workspaces` });
+      attention.push({ severity: 'warn', kind: 'workspace', title: `Workspace blockiert: ${p.name}`, detail: `${p.workspaces.blocked} von ${p.workspaces.total}`, href: `${p.href}?tab=workspaces`, key: `workspace:${p.id}` });
     }
     if (p.workspaces.ahead > 0) {
-      attention.push({ severity: 'info', kind: 'workspace', title: `Nicht gepushte Commits: ${p.name}`, detail: `${p.workspaces.ahead} lokale Commit(s)`, href: `${p.href}?tab=workspaces` });
+      attention.push({ severity: 'info', kind: 'workspace', title: `Nicht gepushte Commits: ${p.name}`, detail: `${p.workspaces.ahead} lokale Commit(s)`, href: `${p.href}?tab=workspaces`, key: `ahead:${p.id}` });
     }
   }
   attention.sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity]);
@@ -487,7 +493,7 @@ export function buildDashboard(ctx: AppContext, user: { id: string; system_role:
       backup_jobs: jobs.length,
       backup_problems: jobs.filter(isProblem).length + (system && system.last_status === 'failed' ? 1 : 0),
     },
-    attention: attention.slice(0, 15),
+    attention: attention.slice(0, cap),
     projects,
     machines,
     backups: { system, jobs: [...jobs].sort((a, b) => Number(isProblem(b)) - Number(isProblem(a))) },

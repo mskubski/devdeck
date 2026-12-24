@@ -81,6 +81,19 @@ export async function renderHelp(el) {
         <p>Pro Monitor stehen Antwortzeit, Verfügbarkeit der letzten 24 Stunden, ein Verlauf der letzten Prüfungen und die letzte Meldung da; der Verlauf wird 7 Tage aufbewahrt. Secret-Werte in Headern werden nie angezeigt.</p>`,
     },
     {
+      id: 'alarme',
+      icon: 'bell',
+      title: 'Alarme',
+      body: `
+        <p>Unter <strong>Alarme</strong> (Admins) richtest du ein, wohin DevDeck Probleme meldet: <strong>Telegram</strong> oder <strong>E-Mail</strong>.
+        Gemeldet werden Ausfälle, fehlgeschlagene Backups und Updates sowie Warnungen aus dem Monitoring. Wenn das Problem weg ist, kommt eine Entwarnung.</p>
+        <ul>
+          <li><strong>Telegram:</strong> bei <span class="mono">@BotFather</span> mit <span class="mono">/newbot</span> einen Bot anlegen, Token einfügen, dem Bot eine Nachricht schreiben, „Chat finden“ drücken, testen.</li>
+          <li><strong>Server-Wächter:</strong> Der Agent einer anderen Maschine meldet, wenn der DevDeck-Server selbst ausfällt. Wähle eine Maschine, die immer läuft und im selben Netz bleibt.</li>
+          <li><strong>Maschine offline:</strong> je Maschine schaltbar. Für PCs, die abends aus sind, besser ausgeschaltet lassen.</li>
+        </ul>`,
+    },
+    {
       id: 'projekt-tabs',
       icon: 'layers',
       title: 'Die Tabs eines Projekts',

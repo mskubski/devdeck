@@ -8,6 +8,7 @@ import { collectLogs } from './logs.js';
 import { getAutostart } from './autostart.js';
 import { ProbeScheduler } from './probes.js';
 import { detectRemote } from './remote.js';
+import { startWatchdog } from './watchdog.js';
 import type { MachineApplication, MachineAutostart, MachineInventory, MachineLogEntry, MachinePatches, MachineRemote } from '@devdeck/shared';
 
 /** Heartbeat-Loop: hält die Maschine online (Spezifikation: alle ~30 s). */
@@ -114,6 +115,7 @@ export function startHeartbeat(
   };
 
   const probes = new ProbeScheduler();
+  const watchdog = startWatchdog(config);
 
   const beat = async (): Promise<void> => {
     if (stopped) return;
@@ -126,9 +128,10 @@ export function startHeartbeat(
       const sendingAutostart = pendingAutostart;
       const sendingRemote = pendingRemote;
       const sendingProbes = probes.pending();
-      const answer = await client.heartbeat(workspaces, sending ?? undefined, sendingApps ?? undefined, sendingPatches ?? undefined, sendingLogs ?? undefined, sendingAutostart ?? undefined, sendingProbes, sendingRemote ?? undefined);
+      const answer = await client.heartbeat(workspaces, sending ?? undefined, sendingApps ?? undefined, sendingPatches ?? undefined, sendingLogs ?? undefined, sendingAutostart ?? undefined, sendingProbes, sendingRemote ?? undefined, watchdog.revision());
       probes.confirm(sendingProbes);
       probes.update(answer.probes); // Prüfaufträge des Monitorings (Server → Maschine)
+      watchdog.update(answer.watchdog); // Server-Wächter: nur wenn diese Maschine dafür gewählt ist
       if (sendingRemote && pendingRemote === sendingRemote) pendingRemote = null;
       if (sendingAutostart && pendingAutostart === sendingAutostart) pendingAutostart = null;
       if (sendingLogs && pendingLogs === sendingLogs) pendingLogs = null;
@@ -160,6 +163,7 @@ export function startHeartbeat(
   return {
     stop() {
       stopped = true;
+      watchdog.stop();
       clearInterval(timer);
       clearInterval(inventoryTimer);
       clearInterval(appsTimer);

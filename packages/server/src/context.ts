@@ -12,5 +12,7 @@ export interface AppContext {
   restart?: () => void;
   /** Für Konnektor-Tests austauschbar (Default: globales fetch). */
   fetch?: typeof fetch;
+  /** Für Tests austauschbar: E-Mail-Versand der Alarme (Default: SMTP über nodemailer). */
+  sendMail?: (config: import('./services/alerts/channels.js').EmailConfig, password: string | null, mail: { subject: string; text: string }) => Promise<void>;
   vault?: import('./vault/vault.js').VaultService;
 }

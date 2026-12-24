@@ -2,6 +2,11 @@
 
 ## Unreleased - 2026-10-23
 
+### Added
+- **Alarme per Telegram und E-Mail** (Migration v30): Neue Seite „Alarme“ (Admins). DevDeck meldet Ausfälle, fehlgeschlagene Backups, Kopien und Server-Updates sowie Warnungen (z. B. volle Platte, ablaufendes Zertifikat, Sicherheitsupdates), gibt Entwarnung und wiederholt bestehende Fehler einmal täglich. Je Kanal einstellbar: nur Fehler oder auch Warnungen. Bot-Token und SMTP-Passwort liegen verschlüsselt im Vault.
+- **Server-Wächter** (Agent 0.21.0): Der Agent einer gewählten Maschine prüft jede Minute den DevDeck-Server und meldet dessen Ausfall und Rückkehr selbst per Telegram.
+- **„Maschine offline“ je Maschine schaltbar**: Vorgabe an für Linux, aus für Windows und macOS (PCs sind abends oft aus).
+
 ### Fixed
 - **Formulare nach einem Fehler weiter benutzbar**: Lehnt der Server eine Eingabe ab, bleibt der Dialog offen, die Meldung steht im Formular, und „Speichern“ funktioniert nach der Korrektur wieder (bisher tat der Knopf nichts mehr). Während des Speicherns ist er gesperrt, damit nichts doppelt angelegt wird.
 - **Seiten springen nicht mehr zurück**: Eine noch ladende oder sich auffrischende Seite (Backups, Monitoring, Dashboard, Maschinen) kann die inzwischen geöffnete nicht mehr überschreiben; je Seite läuft höchstens ein Timer.
