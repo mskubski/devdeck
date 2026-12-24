@@ -157,7 +157,9 @@ export async function updatePackage({ root, current, baseUrl = RELEASE_URL, targ
     if (probe !== manifest.version) throw new AppError('INTERNAL', `Agent-Paket verworfen: enthält Version ${probe}, erwartet ${manifest.version}`);
     await swapInstall(root, fresh, path.join(dir, 'old'));
   } catch (err) {
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    // Liegen nach einer unvollständigen Rücknahme noch alte Dateien hier, sind es die einzigen – dann nichts löschen
+    const old = path.join(dir, 'old');
+    if (!fs.existsSync(old) || fs.readdirSync(old).length === 0) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
     throw err;
   }
   return { version: manifest.version };
