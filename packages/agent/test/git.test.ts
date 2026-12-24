@@ -64,7 +64,7 @@ describe('Git-Helfer', () => {
     const target = path.join(tmp, 'clone');
     await clone(bare, target, 'main');
     expect(await isGitRepo(target)).toBe(true);
-    expect(fs.readFileSync(path.join(target, 'a.txt'), 'utf8')).toBe('hallo\n');
+    expect(fs.readFileSync(path.join(target, 'a.txt'), 'utf8').replace('\r\n', '\n')).toBe('hallo\n');
 
     await expect(clone('/does/not/exist.git', path.join(tmp, 'fail'))).rejects.toMatchObject({
       code: 'GIT_UNREACHABLE',

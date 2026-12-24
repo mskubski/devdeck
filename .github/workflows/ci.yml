@@ -21,6 +21,43 @@ jobs:
       - run: npm run build
       - run: npm test
 
+  # Die Agents laufen auch auf Windows; Teile parallel, damit der Lauf kurz bleibt
+  windows-part:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm test -- --shard=${{ matrix.shard }}/3
+
+  # Ein fester Name für den Branch-Schutz, unabhängig von der Zahl der Teile
+  windows:
+    needs: windows-part
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.windows-part.result }}" = success
+
+  browser:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: npm run test:browser
+
   audit:
     runs-on: ubuntu-latest
     steps:

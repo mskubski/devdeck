@@ -149,8 +149,8 @@ describe('project.import (Agent → Server)', () => {
     fs.writeFileSync(path.join(ws, 'docs', 'Changelog.md'), '## 2026-10-20\n- Insta-Freigabe\n');
     fs.writeFileSync(path.join(ws, 'Roadmap.md'), '## Geplant\n- TikTok\n## Erledigt\n- Telegram ✅\n');
     fs.writeFileSync(path.join(ws, '.env'), 'GUI_PASS=aus-env\nONLY_ENV=a\n');
-    fs.writeFileSync(path.join(ws, 'Credentials.md'), 'GUI_PASS: aus-doku\nONLY_DOC: b\n');
     fs.rmSync(path.join(ws, 'credentials.md'), { force: true });
+    fs.writeFileSync(path.join(ws, 'Credentials.md'), 'GUI_PASS: aus-doku\nONLY_DOC: b\n');
     const preview = (await run({ dry_run: true, environment: 'production' })) as any;
     expect(preview.files).toEqual(expect.arrayContaining(['docs/Changelog.md', 'Roadmap.md', '.env', 'Credentials.md']));
     expect(preview).toMatchObject({ duplicates: 1, conflicts: 1, changelog: { new: 1 }, tasks: { new: 2, new_done: 1 }, secrets: { total: 3, new: 3 } });

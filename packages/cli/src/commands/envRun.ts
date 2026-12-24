@@ -1,9 +1,9 @@
-import { spawn } from 'node:child_process';
 import { parseArgs, flagString } from '../args.js';
 import { api, CliError } from '../client.js';
 import { loadConfig } from '../config.js';
 import type { Ctx } from '../io.js';
 import { resolveProject } from '../project.js';
+import { spawnTool } from '../spawnTool.js';
 
 interface SecretMeta {
   id: string;
@@ -44,10 +44,9 @@ export async function envRun(ctx: Ctx, argv: string[]): Promise<number> {
   ctx.io.err(`[devdeck] ${Object.keys(injected).length} Secret(s) aus "${environment}" injiziert${denied ? `, ${denied} ohne Berechtigung übersprungen` : ''}.`);
   const [cmd, ...cmdArgs] = args.rest as [string, ...string[]];
   return new Promise<number>((resolve) => {
-    const child = spawn(cmd, cmdArgs, {
+    const child = spawnTool(cmd, cmdArgs, {
       cwd: ctx.cwd,
       env: { ...ctx.env, ...injected },
-      stdio: 'inherit',
     });
     child.on('error', (err) => {
       ctx.io.err(`Befehl konnte nicht gestartet werden: ${err.message}`);

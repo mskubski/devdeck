@@ -13,6 +13,8 @@
 - **Live-Status für Claude Code** (Agent 0.22.0, Migration v31): Dashboard und Tab „Sessions“ zeigen, ob Claude arbeitet, auf dich wartet oder bereit ist. Eingerichtet beim nächsten Sync über Hooks in `.claude/settings.local.json` des Workspaces (vorhandene Einträge bleiben, die Datei wird nie eingecheckt). Übertragen werden nur Kennung und Zustand, nie Inhalte. Abschaltbar je Projekt unter „Bearbeiten“.
 
 ### Fixed
+- Auf dem Handy war der Abmelde-Knopf aus dem Bild geschoben; lange Projektnamen werden in der Kopfzeile gekürzt.
+- DevDeck CLI unter Windows: `devdeck claude`/`codex` und `devdeck env run -- npm …` starten auch Programme, die npm als `.cmd` anlegt.
 - Backups von Ordnern scheiterten unter Windows, wenn ein `tar` aus Git Bash im Pfad lag; der Agent nimmt jetzt immer das von Windows.
 - Bearbeiten eines archivierten Projekts holte es ungewollt aus dem Archiv.
 - Die lokale Schnittstelle des Agents für die DevDeck CLI wurde nie geöffnet (`devdeck sync` meldete „Agent läuft nicht“). Sie ist nur auf dem eigenen Rechner erreichbar, verlangt immer den lokalen Token und kann nur das, was die CLI braucht.

@@ -263,6 +263,7 @@ Contributions are welcome – see [CONTRIBUTING.md](CONTRIBUTING.md).
 ```bash
 npm run build       # tsc -b
 npm test            # vitest
+npm run test:browser  # web UI in the installed Chrome (Windows: Edge)
 npm run typecheck
 ```
 
