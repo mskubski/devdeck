@@ -38,6 +38,12 @@ export async function sendResultSafely(
   }
 }
 
+/** Wartezeit nach einem Abruf-Fehler: 3 s, dann verdoppelnd bis 1 Minute; bei abgelehntem Token (widerrufen) gleich 1 Minute. */
+export function pollRetryDelay(failures: number, code?: string): number {
+  if (code === 'UNAUTHORIZED') return 60_000;
+  return Math.min(60_000, 3_000 * 2 ** Math.min(failures - 1, 10));
+}
+
 /**
  * Command-Worker: holt Aufträge per Long-Poll und führt ausschließlich
  * allowlistete Aktionen aus. Fehler werden strukturiert zurückgemeldet.
@@ -48,6 +54,7 @@ export function startWorker(config: AgentConfig, options: { pollSeconds?: number
   const client = new ServerClient(config);
   const pollSeconds = options.pollSeconds ?? 25;
   let stopped = false;
+  let failures = 0;
 
   const execute = async (command: AgentCommandPayload): Promise<void> => {
     const target = typeof command.payload?.local_path === 'string' ? ` (${command.payload.local_path})` : '';
@@ -90,6 +97,7 @@ export function startWorker(config: AgentConfig, options: { pollSeconds?: number
       if (isRestarting()) return; // Update fertig, Neustart steht bevor: neue Aufträge holt der neue Prozess
       try {
         const commands = await client.pollCommands(pollSeconds);
+        failures = 0;
         for (const command of commands) {
           if (stopped) break;
           if (isRestarting()) {
@@ -109,7 +117,8 @@ export function startWorker(config: AgentConfig, options: { pollSeconds?: number
         if (stopped) break;
         const message = err instanceof Error ? err.message : String(err);
         log.error(`Command-Poll-Fehler: ${message}`);
-        await new Promise((resolve) => setTimeout(resolve, 3_000));
+        failures += 1;
+        await new Promise((resolve) => setTimeout(resolve, pollRetryDelay(failures, (err as { code?: string }).code)));
       }
     }
   };

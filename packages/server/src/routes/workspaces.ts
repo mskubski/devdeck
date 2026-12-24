@@ -325,6 +325,7 @@ export function workspaceRoutes(ctx: AppContext): Router {
       if (!role && user.system_role !== 'admin') {
         throw new AppError('FORBIDDEN', 'Kein Zugriff auf diesen Workspace');
       }
+      if (role?.role === 'viewer' && user.system_role !== 'admin') throw new AppError('FORBIDDEN', 'Syncen erfordert mindestens Developer-Rechte');
       // „Zusammenführen & syncen“ (Merge) verändert die Commits auf der Maschine: nur Maintainer/Owner oder Admin
       const merge = req.body?.strategy === 'merge';
       if (merge && user.system_role !== 'admin' && !['owner', 'maintainer'].includes(role?.role ?? '')) {
@@ -516,6 +517,7 @@ export function workspaceRoutes(ctx: AppContext): Router {
         user.id,
       );
       if (!role && user.system_role !== 'admin') throw new AppError('FORBIDDEN', 'Kein Zugriff auf diesen Workspace');
+      if (role?.role === 'viewer' && user.system_role !== 'admin') throw new AppError('FORBIDDEN', 'Prüfen erfordert mindestens Developer-Rechte');
       const commandId = enqueueForWorkspace(ws, 'workspace.status', {}, user.id);
       res.status(202).json({ data: { command_id: commandId } });
     }),

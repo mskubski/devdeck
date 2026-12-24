@@ -24,7 +24,8 @@ export async function git(
       cwd,
       timeout: timeoutMs,
       // Meldungen immer englisch, damit die Fehlererkennung auf deutschen/anderssprachigen Systemen greift
-      env: spawnEnv({ LC_ALL: 'C', LANGUAGE: 'C', ...(env ?? {}) }),
+      // und nie nach Zugangsdaten fragen (der Agent hat kein Terminal, der Aufruf würde bis zum Zeitlimit hängen)
+      env: spawnEnv({ LC_ALL: 'C', LANGUAGE: 'C', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', ...(env ?? {}) }),
       windowsHide: true,
       maxBuffer: 10 * 1024 * 1024,
     });

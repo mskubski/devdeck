@@ -23,7 +23,7 @@ const str = (v: unknown, field: string): string => {
 
 /** Ordner, die typischerweise Nutzdaten enthalten (Uploads, Medien, …). */
 const DATA_DIRS = ['uploads', 'upload', 'storage', 'media', 'files', 'attachments', 'data', 'public/uploads', 'static/uploads'];
-const SECRET_FILE = /^(\.env(\..*)?|.*\.key|agent\.json|.*\.pem)$/i;
+const SECRET_FILE = /^(\.env(\..*)?|.*\.key|agent\.json|.*\.pem|id_(rsa|ed25519|ecdsa).*)$/i;
 const SKIP = new Set(['node_modules', '.git', 'venv', '.venv', '__pycache__']);
 
 /** Größe/Dateizahl begrenzt zählen und prüfen, ob der Ordner Zugangsdaten enthält. */

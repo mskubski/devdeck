@@ -435,7 +435,7 @@ const TABS = [
 export async function renderMachineDetail(el, idAndQuery, setBreadcrumb) {
   const [id, qs] = idAndQuery.split('?');
   const activeKey = new URLSearchParams(qs ?? '').get('tab') || 'main';
-  const m = await get(`/api/machines/${id}`);
+  const m = await get(`/api/machines/${encodeURIComponent(id)}`);
   const inv = m.inventory;
   setBreadcrumb?.(m.name, 'Maschinen', '#/machines');
 

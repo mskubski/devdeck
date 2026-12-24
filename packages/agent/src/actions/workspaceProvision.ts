@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AppError } from '@devdeck/shared';
 import { registerAction } from './index.js';
+import { envLine } from './envRefresh.js';
 import { resolveWorkspacePath } from './workspaceStatus.js';
 import { loadManifest } from '../manifest.js';
 import { clone, gitStatus, isGitRepo, pullFFOnly } from '../git.js';
@@ -150,7 +151,7 @@ registerAction('workspace.provision', async (ctx) => {
     };
     const envTarget = path.basename(manifest?.environment?.target ?? '.env');
     if (data.env && Object.keys(data.env).length > 0) {
-      const lines = Object.entries(data.env).map(([k, v]) => `${k}=${v}`);
+      const lines = Object.entries(data.env).map(([k, v]) => envLine(k, v));
       writeFileSafe(workspacePath, envTarget, `${lines.join('\n')}\n`, { mode: 0o600 });
       steps.push(step('env', envTarget));
       secretsStep = 'env-written';

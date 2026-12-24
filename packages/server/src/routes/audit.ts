@@ -22,6 +22,9 @@ function toAuditDto(row: Record<string, unknown>): AuditEntryDto {
   };
 }
 
+/** 1–1000 (ein negatives LIMIT bedeutet in SQLite „alles“). */
+const clampLimit = (raw: unknown): number => Math.min(1000, Math.max(1, Math.trunc(Number(raw ?? 200)) || 200));
+
 /** Audit-Log-Endpunkte (Spezifikation §25): nie Secret-Values. */
 export function auditRoutes(ctx: AppContext): Router {
   const { db } = ctx;
@@ -32,7 +35,7 @@ export function auditRoutes(ctx: AppContext): Router {
     asyncHandler(async (req, res) => {
       const user = req.user!;
       const projectId = optionalString(req.query, 'project_id', 64);
-      const limit = Math.min(Number(req.query.limit ?? 200) || 200, 1000);
+      const limit = clampLimit(req.query.limit);
 
       // Admin: alles. Sonst: nur eigene Projekte (Membership erforderlich).
       if (user.system_role === 'admin') {
@@ -50,12 +53,13 @@ export function auditRoutes(ctx: AppContext): Router {
       if (!projectId) {
         throw new AppError('BAD_REQUEST', 'project_id ist für Nicht-Admins erforderlich');
       }
-      const member = db.get(
+      const member = db.get<{ role: string }>(
         'SELECT role FROM project_members WHERE project_id = ? AND user_id = ?',
         projectId,
         user.id,
       );
       if (!member) throw new AppError('FORBIDDEN', 'Kein Zugriff auf dieses Projekt');
+      if (!['owner', 'maintainer'].includes(member.role)) throw new AppError('FORBIDDEN', 'Das Audit-Log sehen nur Maintainer, Owner oder Admin');
 
       const rows = db.all(
         `SELECT * FROM audit_log WHERE project_id = ? ORDER BY created_at DESC LIMIT ?`,
@@ -71,7 +75,7 @@ export function auditRoutes(ctx: AppContext): Router {
     '/all',
     requireSystemRole('admin'),
     asyncHandler(async (req, res) => {
-      const limit = Math.min(Number(req.query.limit ?? 200) || 200, 1000);
+      const limit = clampLimit(req.query.limit);
       const rows = db.all(`SELECT * FROM audit_log ORDER BY created_at DESC LIMIT ?`, limit);
       res.json({ data: rows.map(toAuditDto) });
     }),

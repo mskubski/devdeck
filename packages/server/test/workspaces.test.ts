@@ -95,7 +95,7 @@ describe('Phase C: Workspace Registry (Server)', () => {
     await srv.request('POST', `/api/projects/${projectId}/members`, { cookie, body: { email: 'v@devdeck.test', role: 'viewer' } });
     const denied = await srv.request('POST', `/api/workspaces/${wsId}/sync`, { cookie: vcookie, body: { strategy: 'merge' } });
     expect(denied.status).toBe(403);
-    expect((await srv.request('POST', `/api/workspaces/${wsId}/sync`, { cookie: vcookie })).status).toBe(202);
+    expect((await srv.request('POST', `/api/workspaces/${wsId}/sync`, { cookie: vcookie })).status).toBe(403); // auch der einfache Sync braucht Developer-Rechte
   });
 
   it('Pushen: nur Maintainer/Owner/Admin, braucht einen neuen Agent; Auftrag wird eingereiht', async () => {
