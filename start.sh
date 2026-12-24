@@ -8,7 +8,11 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 echo "🔧 Baue alle DevDeck-Pakete..."
-npm run build > /dev/null 2>&1 || echo "⚠️  Warnung: Build hatte teilweise Fehler"
+if ! BUILD_LOG="$(npm run build 2>&1)"; then
+  echo "$BUILD_LOG" >&2
+  echo "❌ Build fehlgeschlagen – Abbruch." >&2
+  exit 1
+fi
 
 # Setze Umgebungsvariablen für externen Zugriff
 export DEVDECK_HOST=0.0.0.0
@@ -66,7 +70,7 @@ echo "🔗 Zugriffs-URLs:"
 echo "  Lokal:         http://localhost:8080"
 echo "  Vom PC:        http://<server>:8080"
 echo ""
-echo "🏥 Health-Check:  http://localhost:8080/health"
+echo "🏥 Health-Check:  http://localhost:8080/api/health"
 echo ""
 echo "🔐 Login-Info (nur beim allerersten Start wirksam):"
 echo "  E-Mail:        ${DEVDECK_ADMIN_EMAIL:-<bestehender Admin>}"

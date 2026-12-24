@@ -726,6 +726,12 @@ export const SCHEMA_VERSION = MIGRATIONS.length;
 export function migrate(db: Database): void {
   const row = db.get<{ user_version: number }>('PRAGMA user_version;');
   let current = row?.user_version ?? 0;
+  if (current > MIGRATIONS.length) {
+    throw new Error(
+      `Die Datenbank gehört zu einer neueren DevDeck-Version (Schema v${current}, dieser Stand kennt nur v${MIGRATIONS.length}). ` +
+        'Start abgebrochen, damit nichts beschädigt wird – bitte DevDeck aktualisieren.',
+    );
+  }
   while (current < MIGRATIONS.length) {
     const next = current + 1;
     const sql = MIGRATIONS[current];

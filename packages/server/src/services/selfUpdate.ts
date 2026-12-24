@@ -1,11 +1,15 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import fs from 'node:fs';
 import { AppError, supportsSelfUpdate } from '@devdeck/shared';
 import type { AppContext } from '../context.js';
 import { audit } from './audit.js';
 import { createSystemBackup } from './backups.js';
 import { enqueueCommand } from './provisioning.js';
 import { setSetting } from './settings.js';
+import { trialStart } from './trialStart.js';
+import { pendingFile, writeJson, type PendingUpdate } from '../bootGuard.js';
+import { SCHEMA_VERSION } from '../db/schema.js';
 
 const exec = promisify(execFile);
 
@@ -36,6 +40,7 @@ async function run(cmd: string, args: string[], cwd: string, timeoutMs = 120_000
       timeout: timeoutMs,
       maxBuffer: 20 * 1024 * 1024,
       env: sanitizedEnv(),
+      shell: process.platform === 'win32' && cmd === 'npm', // npm ist dort eine .cmd-Datei; die Argumente sind fest
     });
     return { code: 0, stdout, stderr };
   } catch (err) {
@@ -51,6 +56,8 @@ export interface VersionInfo {
   subject: string;
   branch: string;
   target_branch: string;
+  /** Neuester bekannter Commit des Zielbranchs auf GitHub */
+  target_commit: string | null;
   dirty: boolean;
   /** Commits auf dem Remote-Zielbranch, die noch fehlen (nur nach fetch). */
   behind: number | null;
@@ -72,12 +79,14 @@ export async function getVersionInfo(ctx: AppContext, fetchRemote: boolean): Pro
     const f = await git(root, ['fetch', 'origin', target], 30_000);
     if (f.code !== 0) fetchError = 'GitHub nicht erreichbar oder Zugriff verweigert';
   }
+  const remote = await git(root, ['rev-parse', `origin/${target}`]);
   const behind = await git(root, ['rev-list', '--count', `HEAD..origin/${target}`]);
   return {
     commit: head.stdout.trim(),
     subject,
     branch,
     target_branch: target,
+    target_commit: remote.code === 0 ? remote.stdout.trim() : null,
     dirty,
     behind: behind.code === 0 ? Number(behind.stdout.trim()) : null,
     on_other_branch: branch !== target,
@@ -149,7 +158,7 @@ export function startSelfUpdate(ctx: AppContext, actor: UpdateActor, options: Up
 }
 
 /** Merkt das Ergebnis für die System-Seite (überlebt den Neustart). */
-function recordResult(ctx: AppContext, actor: UpdateActor, result: 'success' | 'failed', detail: string): void {
+export function recordResult(ctx: AppContext, actor: UpdateActor, result: 'success' | 'failed', detail: string): void {
   setSetting(ctx.db, 'last_update', JSON.stringify({
     at: new Date().toISOString(),
     by: actor.type === 'system' ? 'automatisch' : actor.label,
@@ -159,7 +168,7 @@ function recordResult(ctx: AppContext, actor: UpdateActor, result: 'success' | '
 }
 
 /** agent.update für alle online befindlichen Agents einreihen (sie holen es nach dem Server-Neustart ab). */
-function queueAgentUpdates(ctx: AppContext, actor: UpdateActor): string {
+export function queueAgentUpdates(ctx: AppContext, actor: UpdateActor): string {
   const machines = ctx.db.all<{ id: string; name: string; agent_version: string | null }>(
     `SELECT id, name, agent_version FROM machines WHERE revoked_at IS NULL AND agent_status = 'online'`,
   );
@@ -253,13 +262,20 @@ async function performUpdate(ctx: AppContext, actor: UpdateActor, options: Updat
     await step('Abhängigkeiten installieren', async () =>
       must(await run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], root, 10 * 60_000), 'npm ci'));
     await step('Bauen', async () => must(await run('npm', ['run', 'build'], root, 10 * 60_000), 'npm run build'));
+    await step('Probestart', () => trialStart(ctx, sanitizedEnv()), () => 'neuer Stand startet mit einer Kopie der Datenbank');
 
+    const restart = ctx.restart ?? (process.env.INVOCATION_ID ? defaultRestart : null);
     if (options.agents) {
-      await step('Agents aktualisieren', async () => queueAgentUpdates(ctx, actor), (r) => r);
+      // Mit Neustart erst beauftragen, wenn der neue Stand wirklich läuft (updateConfirm.ts)
+      await step('Agents aktualisieren', async () => (restart ? 'folgt, sobald der neue Stand läuft' : queueAgentUpdates(ctx, actor)), (r) => r);
     }
     state.steps.push({ name: 'Neustart', status: 'running' });
-    const restart = ctx.restart ?? (process.env.INVOCATION_ID ? defaultRestart : null);
     if (restart) {
+      const toHash = (await git(root, ['rev-parse', 'HEAD'])).stdout.trim();
+      writeJson(pendingFile(ctx.config.dataDir), {
+        from_hash: ctx.runningCommit ?? beforeHash, from_branch: beforeBranch, target_branch: target, to_hash: toHash,
+        schema_before: SCHEMA_VERSION, attempts: 0, agents: options.agents, actor,
+      } satisfies PendingUpdate);
       state.restarting = true;
       state.steps[state.steps.length - 1] = { name: 'Neustart', status: 'done', detail: 'Server startet in wenigen Sekunden neu' };
     } else {
@@ -277,6 +293,7 @@ async function performUpdate(ctx: AppContext, actor: UpdateActor, options: Updat
   } catch (err) {
     state.error = err instanceof Error ? err.message : String(err);
     // Nach einem Fehlschlag auf den vorherigen, lauffähigen Stand zurück (Baum war vorher sauber).
+    fs.rmSync(pendingFile(ctx.config.dataDir), { force: true });
     if (changed && beforeHash) {
       try {
         await step('Zurücksetzen auf vorherigen Stand', async () => {

@@ -306,7 +306,10 @@ Beispiel: Entwicklung auf dem Windows-PC `mauriceZ`, DevDeck läuft produktiv au
    automatisch ein Backup, holt `main` von GitHub (nur Fast-Forward), führt `npm ci` und den Build aus und startet sich
    neu (wenige Sekunden). Schlägt ein Schritt fehl, wird auf den vorherigen Stand zurückgesetzt und der Server läuft
    unverändert weiter. Das geht von jeder Maschine aus, auf der du in DevDeck angemeldet bist.
-4. **Agents:** Das Häkchen „Danach auch alle online befindlichen Agents aktualisieren“ (Standard an) beauftragt alle
+   Zusätzlich wird der neue Stand vor dem Neustart mit einer Kopie der Datenbank **zur Probe gestartet**. Startet er danach im
+   Betrieb dreimal nicht richtig, geht DevDeck von selbst auf den vorherigen Code zurück (sichtbar unter „Letztes Update“ und als Alarm).
+   Hat der neue Stand die Datenbank schon umgebaut, passiert nichts automatisch: Protokoll prüfen mit `journalctl --user -u devdeck-server`.
+4. **Agents:** Der Schalter „Danach auch alle online befindlichen Agents aktualisieren“ (Standard an) beauftragt alle
    Agents ab Version 0.2.0, sich selbst zu aktualisieren (Fast-Forward-Pull, `npm ci`, Build, Neustart) – ein Klick für
    alles. Ältere Agents werden übersprungen und müssen einmalig von Hand aktualisiert werden. Einzelne Agents gehen
    weiterhin unter **Maschinen** → „Agent updaten“. Projekt-Workspaces danach mit **Sync** (`devdeck sync`) nachziehen.

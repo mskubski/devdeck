@@ -44,6 +44,13 @@ export function createApp(ctx: AppContext): Express {
   });
 
   app.get('/api/health', (_req, res) => {
+    try {
+      ctx.db.get('SELECT COUNT(*) AS n FROM settings');
+    } catch (err) {
+      console.error('[DevDeck] Datenbank antwortet nicht:', err);
+      res.status(503).json({ error: { code: 'INTERNAL', message: 'Datenbank antwortet nicht' } });
+      return;
+    }
     res.json({ data: { status: 'ok', name: 'devdeck', time: new Date().toISOString() } });
   });
 

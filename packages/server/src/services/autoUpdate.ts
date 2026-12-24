@@ -23,7 +23,7 @@ export function saveAutoUpdateSettings(ctx: AppContext, s: AutoUpdateSettings): 
 }
 
 export type AutoUpdateOutcome =
-  | 'disabled' | 'wrong_hour' | 'already_checked' | 'busy' | 'unreachable' | 'up_to_date' | 'skipped_dirty' | 'started';
+  | 'disabled' | 'wrong_hour' | 'already_checked' | 'busy' | 'unreachable' | 'up_to_date' | 'skipped_dirty' | 'skipped_broken' | 'started';
 
 const localDay = (d: Date): string =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -57,6 +57,8 @@ export async function runAutoUpdateTick(ctx: AppContext, now: Date = new Date())
     });
     return 'skipped_dirty';
   }
+  // Dieser Stand ist nach einem Update schon einmal nicht gestartet: nicht jede Nacht erneut versuchen (von Hand geht es weiter)
+  if (info.target_commit && getSetting(ctx.db, 'update_broken_commit') === info.target_commit) return 'skipped_broken';
   startSelfUpdate(ctx, { id: null, label: 'auto-update', type: 'system' }, { agents: true });
   return 'started';
 }

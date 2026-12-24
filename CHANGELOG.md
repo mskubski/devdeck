@@ -5,6 +5,8 @@
 ### Added
 - **Alarme per Telegram und E-Mail** (Migration v30): Neue Seite „Alarme“ (Admins). DevDeck meldet Ausfälle, fehlgeschlagene Backups, Kopien und Server-Updates sowie Warnungen (z. B. volle Platte, ablaufendes Zertifikat, Sicherheitsupdates), gibt Entwarnung und wiederholt bestehende Fehler einmal täglich. Je Kanal einstellbar: nur Fehler oder auch Warnungen. Bot-Token und SMTP-Passwort liegen verschlüsselt im Vault.
 - **Server-Wächter** (Agent 0.21.0): Der Agent einer gewählten Maschine prüft jede Minute den DevDeck-Server und meldet dessen Ausfall und Rückkehr selbst per Telegram.
+- **Sicheres Server-Update:** Vor dem Umschalten startet der neue Stand zur Probe mit einer Kopie der Datenbank. Startet er nach dem Update trotzdem dreimal nicht richtig, geht DevDeck selbst auf den vorherigen Code zurück und meldet es – außer die Datenbank wurde schon umgebaut, dann bleibt alles stehen und ein Mensch entscheidet. Agents werden erst beauftragt, wenn der neue Stand läuft. Ein Stand, der nicht gestartet ist, wird nachts nicht erneut versucht.
+- **Zustandscheck** `/api/health` prüft auch die Datenbank; ein älterer Stand verweigert den Start mit einer neueren Datenbank, statt sie zu beschädigen.
 - **„Maschine offline“ je Maschine schaltbar**: Vorgabe an für Linux, aus für Windows und macOS (PCs sind abends oft aus).
 
 ### Fixed
