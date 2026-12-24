@@ -24,6 +24,7 @@ import { watchUpdateConfirmation } from './services/updateConfirm.js';
 import { runScheduledBackup } from './services/backups.js';
 import { runBackupScheduleTick } from './services/projectBackups.js';
 import { pruneMachineLogs } from './services/machineLogs.js';
+import { refreshConnectors } from './services/connectorCheck.js';
 import { runAllIssueSyncs } from './services/issueSync.js';
 import { runAppAutoSync } from './services/projectApps.js';
 import { VaultService } from './vault/vault.js';
@@ -206,6 +207,9 @@ export async function startServer(
   // GitHub-Issue-Abgleich (nur für Projekte mit aktiviertem Abgleich): alle 5 Minuten; lokale Änderungen stoßen ihn zusätzlich sofort an
   const issueSyncTimer = setInterval(() => void runAllIssueSyncs(ctx).catch((err) => console.error('[DevDeck] Issue-Abgleich fehlgeschlagen:', err)), 5 * 60_000);
   issueSyncTimer.unref();
+  // Live-Daten von Vercel/Supabase: jede Minute nachsehen, was älter als 15 Minuten ist
+  const connectorTimer = setInterval(() => void refreshConnectors(ctx).catch((err) => console.error('[DevDeck] Konnektor-Abfrage fehlgeschlagen:', err)), 60_000);
+  connectorTimer.unref();
   // Automatischer Store-Abgleich der Apps (Google Play / App Store Connect): alle 15 Minuten fällige Apps abrufen
   const appSyncTimer = setInterval(() => void runAppAutoSync(ctx).catch((err) => console.error('[DevDeck] App-Abgleich fehlgeschlagen:', err)), 15 * 60_000);
   appSyncTimer.unref();
@@ -254,6 +258,7 @@ export async function startServer(
       clearInterval(backupTimer);
       clearInterval(logTimer);
       clearInterval(issueSyncTimer);
+      clearInterval(connectorTimer);
       clearInterval(appSyncTimer);
       clearInterval(statusTimer);
       clearInterval(replicaTimer);

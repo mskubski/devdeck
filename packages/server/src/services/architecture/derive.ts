@@ -101,7 +101,8 @@ export function deriveArchitecture(input: DeriveInput): Derived {
     add({ key: `hosting:${id}`, kind: 'hosting', name, provider, description, details });
     hostings.push(`hosting:${id}`);
   };
-  if (markers.has('vercel.json') || markers.has('.vercel/project.json') || [...envNames].some((n) => /^VERCEL_/.test(n))) {
+  const connected = (type: string): boolean => input.connectors.some((c) => c.type === type);
+  if (connected('vercel') || markers.has('vercel.json') || markers.has('.vercel/project.json') || [...envNames].some((n) => /^VERCEL_/.test(n))) {
     addHosting('vercel', 'Vercel', 'Vercel', 'Gehostete Web-Anwendung (Serverless), Deployments bei jedem Push.');
   }
   if (markers.has('netlify.toml')) addHosting('netlify', 'Netlify', 'Netlify', 'Gehostete Web-Anwendung.');
@@ -140,14 +141,13 @@ export function deriveArchitecture(input: DeriveInput): Derived {
     dbKeys.push(`db:${id}`);
   };
   const supabaseHosts = input.facts.env.map((e) => e.host).filter((h): h is string => !!h && /supabase\.(co|com)$/.test(h));
-  if (supabaseHosts.length || [...envNames].some((n) => /SUPABASE/i.test(n)) || pkgs.some((p) => /supabase/.test(p))) {
+  if (connected('supabase') || supabaseHosts.length || [...envNames].some((n) => /SUPABASE/i.test(n)) || pkgs.some((p) => /supabase/.test(p))) {
     for (const n of envNames) if (/SUPABASE/i.test(n)) claimed.add(n);
     const details: ArchDetail[] = [];
     const ref = supabaseHosts.map(supabaseRef).find(Boolean);
     const region = supabaseHosts.map(supabaseRegion).find(Boolean);
     if (ref) details.push({ label: 'Projekt', value: ref });
-    details.push({ label: 'Region', value: region ?? 'unbekannt (Pooler-URL oder Supabase-Token nötig)' });
-    details.push({ label: 'Größe', value: 'Live-Wert folgt mit dem Supabase-Konnektor (Token)' });
+    details.push({ label: 'Region', value: region ?? 'unbekannt (Supabase-Konnektor im Tab Integrationen einrichten)' });
     addDb('supabase', 'Supabase (PostgreSQL + Storage)', 'Supabase', 'Gehostete Datenbank mit Dateispeicher und Auth.', details);
   }
   const dbUrlHost = hostOf(/^(DATABASE|DB|POSTGRES|PG|MYSQL)(_.*)?_(URL|HOST)$/);

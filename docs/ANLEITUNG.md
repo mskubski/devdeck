@@ -261,7 +261,7 @@ Karten, Newsletter, Zahlung …) mit Beschreibungen und beschrifteten Beziehunge
    `.claude/rules/devdeck.md` bei jeder Änderung mit; Format siehe Knopf „Wie wird das gepflegt?“ oder `RULES.md`.
 3. **Manuell im UI** (Maintainer): Karte anklicken → bearbeiten/ausblenden/zurücksetzen, „+ Komponente“, „+ Beziehung“.
 
-„Aktualisieren“ löst eine neue Prüfung aller Workspaces aus. Voraussetzung: Agent ab Version 0.6.0. Supabase-Größe, Vercel- und IONOS-Live-Daten folgen mit eigenen Konnektoren.
+„Aktualisieren“ löst eine neue Prüfung aller Workspaces aus. Voraussetzung: Agent ab Version 0.6.0. Live-Werte von Vercel und Supabase kommen über die Konnektoren im Tab **Integrationen** dazu (siehe unten).
 Gestrichelt dargestellt ist, was noch offen ist (z. B. „Betrieb: noch nicht festgelegt“ – dann `kind: hosting` im Manifest ergänzen).
 
 ## 7d. Monitoring
@@ -368,3 +368,8 @@ Hinweise:
   Voraussetzung: Der Workspace ist für diese Maschine registriert.
 - **Wissen:** Im Projekt gibt es die Tabs **Entscheidungen**, **Changelog**, **Known Issues** und **Verlauf**.
 - **Integrationen:** Tab **Integrationen** – GitHub-Konnektor mit Token aus einem Projekt-Secret.
+  - **Vercel** (nur lesen): Token unter Vercel → Account Settings → Tokens erstellen, als Secret im Projekt ablegen, Konnektor mit Projektname (und bei Team-Projekten dem Team) anlegen.
+    Gezeigt werden das letzte Produktions-Deployment, eine neuere Vorschau und die Domains.
+  - **Supabase** (nur lesen): persönliches Zugriffstoken unter Supabase → Account → Access Tokens erstellen (nicht der Service-Key), Projekt-Referenz aus der Supabase-URL eintragen.
+    Gezeigt werden Status, Region, PostgreSQL-Version und Datenbankgröße; für die Größe braucht das Token das Recht „Datenbank lesen“.
+  - Beide werden alle 15 Minuten aufgefrischt und erscheinen auch in der Architektur-Karte. Über einen Monitor der Art „Integration“ meldet DevDeck z. B. ein pausiertes Supabase-Projekt.

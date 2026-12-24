@@ -92,7 +92,12 @@ const REGIONS: Record<string, string> = {
 export function supabaseRegion(host: string): string | null {
   const m = /aws-\d+-([a-z]{2}-[a-z]+-\d)\.pooler\.supabase\.com$/.exec(host);
   if (!m) return null;
-  return REGIONS[m[1]!] ? `${m[1]} (${REGIONS[m[1]!]})` : m[1]!;
+  return regionLabel(m[1]!);
+}
+
+/** `eu-central-1` → „eu-central-1 (Frankfurt)“ */
+export function regionLabel(region: string): string {
+  return REGIONS[region] ? `${region} (${REGIONS[region]})` : region;
 }
 
 export function supabaseRef(host: string): string | null {

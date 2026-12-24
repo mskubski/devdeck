@@ -5,7 +5,8 @@ import type { AppContext } from '../context.js';
 import { asyncHandler, clientIp, param, requireConfirmation, requireString } from '../http.js';
 import { requireProjectRole, requireUser, secretCapabilitiesFor } from '../auth/middleware.js';
 import { audit } from '../services/audit.js';
-import { getConnector, listConnectors } from '../services/connectors/index.js';
+import { getConnector, listConnectors, type ConnectorLive } from '../services/connectors/index.js';
+import { checkConnector } from '../services/connectorCheck.js';
 import { runIssueSync, syncPreview } from '../services/issueSync.js';
 
 interface ConnectorRow {
@@ -18,6 +19,7 @@ interface ConnectorRow {
   last_check_at: string | null;
   last_check_ok: number | null;
   last_check_message: string | null;
+  live_json: string | null;
   created_at: string;
   sync_enabled: number;
   sync_last_at: string | null;
@@ -36,6 +38,7 @@ function toDto(row: ConnectorRow) {
     last_check_at: row.last_check_at,
     last_check_ok: row.last_check_ok === null ? null : Boolean(row.last_check_ok),
     last_check_message: row.last_check_message,
+    live: row.live_json ? (JSON.parse(row.live_json) as ConnectorLive) : null,
     created_at: row.created_at,
     sync_enabled: Boolean(row.sync_enabled),
     sync_last_at: row.sync_last_at,
@@ -51,7 +54,7 @@ export function connectorRoutes(ctx: AppContext): Router {
   router.use(requireUser(db));
 
   router.get('/connector-types', (_req, res) => {
-    res.json({ data: listConnectors().map((c) => ({ type: c.type, label: c.label, fields: c.fields })) });
+    res.json({ data: listConnectors().map((c) => ({ type: c.type, label: c.label, fields: c.fields, token_hint: c.tokenHint ?? null })) });
   });
 
   router.get(
@@ -121,34 +124,9 @@ export function connectorRoutes(ctx: AppContext): Router {
     requireProjectRole(db, 'maintainer'),
     asyncHandler(async (req, res) => {
       const id = param(req, 'connectorId')!;
-      const row = db.get<ConnectorRow>(
-        'SELECT * FROM project_connectors WHERE id = ? AND project_id = ?',
-        id,
-        req.project!.id,
-      );
+      const row = db.get<ConnectorRow>('SELECT * FROM project_connectors WHERE id = ? AND project_id = ?', id, req.project!.id);
       if (!row) throw new AppError('NOT_FOUND', 'Konnektor nicht gefunden');
-      const connector = getConnector(row.type);
-      if (!connector) throw new AppError('INTERNAL', `Konnektor-Typ nicht mehr verfügbar: ${row.type}`);
-      if (!ctx.vault) throw new AppError('VAULT_ERROR', 'Vault ist nicht initialisiert');
-      const secret = row.secret_id
-        ? db.get<{ vault_reference: string }>('SELECT vault_reference FROM secrets WHERE id = ?', row.secret_id)
-        : undefined;
-      if (!secret || !ctx.vault.has(secret.vault_reference)) {
-        throw new AppError('SECRET_UNAVAILABLE', 'Für diesen Konnektor ist kein Credential-Wert im Vault hinterlegt');
-      }
-
-      const result = await connector.check({
-        config: JSON.parse(row.config_json) as Record<string, string>,
-        credential: ctx.vault.getString(secret.vault_reference),
-        fetch: ctx.fetch ?? fetch,
-      });
-      db.run(
-        'UPDATE project_connectors SET last_check_at = ?, last_check_ok = ?, last_check_message = ? WHERE id = ?',
-        new Date().toISOString(),
-        result.ok ? 1 : 0,
-        result.message,
-        id,
-      );
+      const result = await checkConnector(ctx, id);
       audit(db, {
         actor_type: 'user', actor_id: req.user!.id, actor_label: req.user!.email,
         action: 'connector.check', project_id: req.project!.id,
