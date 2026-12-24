@@ -10,6 +10,7 @@ export async function renderConnectors(el, project) {
     get(`/api/projects/${project.id}/secrets?limit=500`).catch(() => []),
   ]);
   const canManage = roleAtLeast(project.role, 'maintainer');
+  const LIVE = { ok: ['ok', 'ok'], warn: ['Hinweis', 'warn'], bad: ['Problem', 'bad'], unknown: ['unklar', ''] };
   const labelOf = (t) => types.find((x) => x.type === t)?.label ?? t;
 
   const rows = items.map((c) => `
@@ -17,8 +18,9 @@ export async function renderConnectors(el, project) {
       <td><strong>${esc(c.name)}</strong><br><span class="muted text-sm">${esc(labelOf(c.type))} · ${esc(Object.values(c.config).join(' · '))}</span>
         ${c.type === 'github' ? `<br><span class="text-sm">${c.sync_enabled ? badge('Issue-Abgleich aktiv', 'ok') : badge('Issue-Abgleich aus', '')}
           ${c.sync_last_at ? `<span class="muted"> zuletzt ${fmtDate(c.sync_last_at)}: </span>${c.sync_last_ok === false ? `<span class="lvl bad">${esc(c.sync_last_message || 'Fehler')}</span>` : `<span class="muted">${esc(c.sync_last_message || '')}</span>`}` : ''}</span>` : ''}</td>
-      <td>${c.last_check_at ? badge(c.last_check_ok ? 'ok' : 'Fehler', c.last_check_ok ? 'ok' : 'bad') : badge('ungeprüft', '')}
-        ${c.last_check_message ? `<br><span class="muted text-sm">${esc(c.last_check_message)}</span>` : ''}</td>
+      <td>${c.last_check_at ? badge(...(c.live ? LIVE[c.live.state] ?? LIVE.unknown : c.last_check_ok ? ['ok', 'ok'] : ['Fehler', 'bad'])) : badge('ungeprüft', '')}
+        ${c.live ? `<dl class="live-facts text-sm">${c.live.facts.map((f) => `<div><dt class="muted">${esc(f.label)}</dt><dd>${esc(f.value)}</dd></div>`).join('')}</dl>`
+          : c.last_check_message ? `<br><span class="muted text-sm">${esc(c.last_check_message)}</span>` : ''}</td>
       <td class="muted text-sm">${c.last_check_at ? fmtDate(c.last_check_at) : '–'}</td>
       <td class="actions">${canManage ? `
         <button class="btn subtle sm" data-check="${c.id}">Prüfen</button>
@@ -34,6 +36,7 @@ export async function renderConnectors(el, project) {
       <div class="card-head"><h2>Integrationen</h2>
         ${canManage ? `<button class="btn sm" id="btn-new">${icon('plus')}Konnektor hinzufügen</button>` : ''}</div>
       <p class="muted text-sm">Zugangsdaten (z. B. ein GitHub-Token) liegen als Secret im Vault und werden nur serverseitig verwendet.
+        <strong>Vercel</strong> (Deployments, Domains) und <strong>Supabase</strong> (Status, Region, Datenbankgröße) werden nur gelesen, alle 15 Minuten aufgefrischt und erscheinen auch in der Architektur-Karte.
         Beim GitHub-Konnektor lässt sich der <strong>Issue-Abgleich</strong> einschalten: Tasks und Known Issues werden dann in beide Richtungen mit den GitHub Issues synchronisiert (das Token braucht dafür Schreibrecht auf „Issues“).</p>
       <div class="table-wrap"><table>
         <thead><tr><th>Konnektor</th><th>Status</th><th>Zuletzt geprüft</th><th></th></tr></thead>
@@ -43,13 +46,17 @@ export async function renderConnectors(el, project) {
 
   const refresh = () => renderConnectors(el, project);
   $('#btn-new', el)?.addEventListener('click', async () => {
-    const t = types[0];
-    await formModal({
+    const fieldsOf = (type) => {
+      const t = types.find((x) => x.type === type) ?? types[0];
+      return `${t.fields.map((f) => `<label>${esc(f.label)}${f.optional ? ' <span class="muted text-sm">optional</span>' : ''} <input name="cfg_${esc(f.key)}" ${f.optional ? '' : 'required'} placeholder="${esc(f.placeholder ?? '')}" /></label>`).join('')}
+        ${t.token_hint ? `<p class="muted text-sm">${esc(t.token_hint)}</p>` : ''}`;
+    };
+    const dialog = formModal({
       title: 'Konnektor hinzufügen', submitLabel: 'Anlegen',
       bodyHtml: `
         <label>Typ <select name="type">${types.map((x) => `<option value="${esc(x.type)}">${esc(x.label)}</option>`).join('')}</select></label>
         <label>Name <input name="name" required placeholder="z. B. GitHub Repo" /></label>
-        ${t.fields.map((f) => `<label>${esc(f.label)} <input name="cfg_${esc(f.key)}" required placeholder="${esc(f.placeholder ?? '')}" /></label>`).join('')}
+        <div id="cfg-fields" class="stack">${fieldsOf(types[0].type)}</div>
         <label>Credential (Secret im Vault)
           <select name="secret_id" required>${secrets.map((s) => `<option value="${esc(s.id)}">${esc(s.name)} (${esc(s.environment)})</option>`).join('')}</select>
         </label>
@@ -57,10 +64,18 @@ export async function renderConnectors(el, project) {
       onSubmit: async (res) => {
         const config = {};
         for (const [k, v] of Object.entries(res.data)) if (k.startsWith('cfg_')) config[k.slice(4)] = v;
-        await post(`/api/projects/${project.id}/connectors`, { type: res.data.type, name: res.data.name, secret_id: res.data.secret_id, config });
-        closeModal(); toast('Konnektor angelegt', 'success'); refresh();
+        const created = await post(`/api/projects/${project.id}/connectors`, { type: res.data.type, name: res.data.name, secret_id: res.data.secret_id, config });
+        closeModal();
+        try {
+          const r = await post(`/api/projects/${project.id}/connectors/${created.id}/check`);
+          toast(r.message, r.ok ? 'success' : 'error');
+        } catch (err) { toast(`Angelegt, aber die Prüfung schlug fehl: ${err.message}`, 'error'); }
+        refresh();
       },
     });
+    const form = $('#modal-form');
+    form.elements.type.addEventListener('change', () => { $('#cfg-fields', form).innerHTML = fieldsOf(form.elements.type.value); });
+    await dialog;
   });
   for (const btn of $$('[data-check]', el)) {
     btn.addEventListener('click', async () => {

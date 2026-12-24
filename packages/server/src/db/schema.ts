@@ -725,6 +725,10 @@ const MIGRATIONS: string[] = [
   ALTER TABLE coding_sessions ADD COLUMN live_at TEXT;
   ALTER TABLE projects ADD COLUMN claude_hooks INTEGER NOT NULL DEFAULT 1;
   `,
+  // v32 – Live-Daten der Konnektoren (Vercel, Supabase): Ergebnis der letzten Prüfung, ohne Zugangsdaten
+  `
+  ALTER TABLE project_connectors ADD COLUMN live_json TEXT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

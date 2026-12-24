@@ -51,7 +51,7 @@ describe('Phase J: Konnektoren (GitHub)', () => {
 
   it('listet Typen, legt Konnektor an und prüft ihn mit Vault-Credential', async () => {
     const types = await srv.request('GET', '/api/connector-types', { cookie });
-    expect(types.body.data.map((t: { type: string }) => t.type)).toEqual(['github']);
+    expect(types.body.data.map((t: { type: string }) => t.type)).toEqual(['github', 'vercel', 'supabase']);
 
     const created = await create({ type: 'github', name: 'Repo', secret_id: secretId, config: { repo: 'acme/app' } });
     expect(created.status).toBe(201);

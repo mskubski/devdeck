@@ -121,7 +121,7 @@ export async function renderHelp(el) {
           <tr><td><strong>Sessions</strong></td><td>Coding Sessions inklusive Handover (siehe „Coding Sessions &amp; Handover“). Claude-Code-Sitzungen auf registrierten Workspaces erscheinen automatisch (nur Metadaten, kein Inhalt der Unterhaltung).</td><td>developer</td></tr>
           <tr><td><strong>Secrets</strong></td><td>Zugangsdaten und Secret-Dateien, verschlüsselt im Vault, getrennt nach development/staging/production (siehe „Secrets &amp; DevDeck Vault“).</td><td>maintainer</td></tr>
           <tr><td><strong>Workspaces</strong></td><td>Die Arbeitskopien des Projekts auf den Maschinen: Prüfen, Sync, Pushen, Importieren, Provision, Deploy, Bearbeiten, Entfernen (siehe „Workspaces“).</td><td>developer (Pushen/Import/Deploy/Entfernen: maintainer)</td></tr>
-          <tr><td><strong>Integrationen</strong></td><td>Konnektoren zu externen Diensten (derzeit GitHub). Das Zugangs-Token liegt als Secret im Vault und wird nur serverseitig benutzt; „Prüfen“ testet die Verbindung.</td><td>maintainer</td></tr>
+          <tr><td><strong>Integrationen</strong></td><td>Konnektoren zu externen Diensten: GitHub, Vercel (Deployments, Domains) und Supabase (Status, Region, Datenbankgröße); Vercel und Supabase werden nur gelesen und alle 15 Minuten aufgefrischt. Das Zugangs-Token liegt als Secret im Vault und wird nur serverseitig benutzt; „Prüfen“ testet die Verbindung.</td><td>maintainer</td></tr>
           <tr><td><strong>Apps</strong></td><td>Android- und iOS-Apps des Projekts mit allen Versionen: Build-Nummer, Kanal, Status (In Entwicklung, Intern, Beta/TestFlight, In Prüfung, Rollout, Veröffentlicht, Abgelehnt), Ablageort der Builds, Store-Link und Changelog-Eintrag. Von Hand pflegen oder per „Aus Store abrufen“ (Google Play Service-Account bzw. App Store Connect .p8 + Issuer-ID + Key-ID, nur lesend, Zugang als Secret im Vault). Der Abruf läuft automatisch alle 6 Stunden (je App abschaltbar), Fehler erscheinen im Dashboard; „Importieren“ übernimmt Apps/Versionen als JSON. Die aktuelle Version steht in der Projektliste und im Dashboard.</td><td>maintainer</td></tr>
           <tr><td><strong>Backups</strong></td><td>Sicherung der Projektdaten (Datenbank, Storage, SQLite-Dateien, Datenordner) auf einer eingetragenen Maschine – siehe „Projekt-Backups“.</td><td>Einrichten/Sichern: maintainer · Restore: owner</td></tr>
           <tr><td><strong>Backup-Log</strong></td><td>Verlauf aller Backup- und Restore-Läufe mit Fehlermeldungen – auch geplante Backups, die nicht starten konnten (z. B. Maschine offline), und fehlgeschlagene Agent-Aufträge. Filter „nur Fehler“.</td><td>– (automatisch)</td></tr>
@@ -501,7 +501,7 @@ npm run build</pre>
             Hosting oder externen Diensten mit</strong> – die Regel steht in <code>.claude/rules/devdeck.md</code> (wird beim Sync erzeugt). Format: Knopf „Wie wird das gepflegt?“ im Feld.</li>
           <li><strong>Manuell:</strong> Karte anklicken → Bearbeiten, Ausblenden oder Zurücksetzen; <em>+ Komponente</em> / <em>+ Beziehung</em> für Eigenes (Maintainer). Ausgeblendetes ist unter dem Diagramm wiederherstellbar.</li>
         </ol>
-        <p><em>Aktualisieren</em> lässt alle Workspaces des Projekts sofort neu prüfen. Live-Zahlen von Supabase, Vercel und IONOS (z. B. Datenbankgröße) folgen mit den jeweiligen Konnektoren.</p>`,
+        <p><em>Aktualisieren</em> lässt alle Workspaces des Projekts sofort neu prüfen. Mit einem Vercel- oder Supabase-Konnektor (Tab <em>Integrationen</em>) zeigt die Karte zusätzlich Live-Werte: letztes Deployment und Domains bzw. Status, Region und Datenbankgröße.</p>`,
     },
     {
       id: 'projekt-backups',
@@ -560,8 +560,8 @@ npm run build</pre>
         <p>Diese Teile der Spezifikation sind als Zielbild dokumentiert, aber in dieser Version noch nicht
         umgesetzt – damit das vorhandene Fundament stabil bleibt, statt halbfertige Funktionen auszuliefern:</p>
         <ul>
-          <li><strong>Weitere Service-Integrationen</strong> (GitLab, Supabase, Vercel, Brevo, IONOS) –
-            GitHub ist als erster Konnektor umgesetzt (Tab „Integrationen“), weitere folgen nach Bedarf.</li>
+          <li><strong>Weitere Service-Integrationen</strong> (GitLab, Brevo, IONOS) –
+            umgesetzt sind GitHub, Vercel und Supabase (Tab „Integrationen“), weitere folgen nach Bedarf.</li>
         </ul>`,
     },
   ];

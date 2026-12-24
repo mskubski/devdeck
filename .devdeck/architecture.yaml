@@ -27,6 +27,11 @@ components:
     name: Telegram (Alarme)
     provider: Telegram
     description: Optionaler Zustellweg für Alarme; auch der Server-Wächter (Agent einer zweiten Maschine) meldet darüber. Alternativ E-Mail über einen frei wählbaren SMTP-Server.
+  - id: vercel-api
+    kind: service
+    name: Vercel und Supabase (Management-API)
+    provider: Vercel, Supabase
+    description: Optionale Konnektoren je Projekt, nur lesend (Deployments, Domains, Projektstatus, Datenbankgröße); Token im Vault.
 links:
   - from: repo
     to: debian01
@@ -44,3 +49,6 @@ links:
   - from: debian01
     to: telegram
     label: Alarme
+  - from: debian01
+    to: vercel-api
+    label: Live-Daten (lesend)

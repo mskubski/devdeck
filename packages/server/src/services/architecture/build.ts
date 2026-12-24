@@ -3,6 +3,7 @@ import type {
 } from '@devdeck/shared';
 import { isArchKind } from '@devdeck/shared';
 import type { AppContext } from '../../context.js';
+import { getConnector, type ConnectorLive } from '../connectors/index.js';
 import { deriveArchitecture } from './derive.js';
 
 interface WsRow {
@@ -81,8 +82,8 @@ export function buildArchitecture(ctx: AppContext, projectId: string): ArchModel
   facts.packages = [...new Set(facts.packages)];
 
   const secretNames = db.all<{ name: string }>('SELECT DISTINCT name FROM secrets WHERE project_id = ?', projectId).map((s) => s.name);
-  const connectors = db.all<{ type: string; name: string; last_check_ok: number | null; last_check_message: string | null }>(
-    'SELECT type, name, last_check_ok, last_check_message FROM project_connectors WHERE project_id = ?', projectId,
+  const connectors = db.all<{ type: string; name: string; last_check_ok: number | null; last_check_message: string | null; live_json: string | null }>(
+    'SELECT type, name, last_check_ok, last_check_message, live_json FROM project_connectors WHERE project_id = ?', projectId,
   ).map((c) => ({ ...c, last_check_ok: c.last_check_ok === null ? null : Boolean(c.last_check_ok) }));
 
   const derived = deriveArchitecture({
@@ -168,6 +169,23 @@ export function buildArchitecture(ctx: AppContext, projectId: string): ArchModel
     const id = `${r.from_key}>${r.to_key}|${r.label}`;
     if (r.hidden) { hiddenLinks.push({ from: r.from_key, to: r.to_key, label: r.label }); links.delete(id); continue; }
     links.set(id, { id, from: r.from_key, to: r.to_key, label: r.label, description: r.description, source: 'manual' });
+  }
+
+  // Live-Daten der Konnektoren zuletzt, damit auch bearbeitete Karten aktuelle Werte zeigen (bei mehreren je Typ mit Namen)
+  for (const c of connectors) {
+    const arch = getConnector(c.type)?.arch;
+    const comp = arch ? comps.get(arch.key) : undefined;
+    if (!comp || !c.last_check_message) continue;
+    const several = connectors.filter((x) => x.type === c.type).length > 1;
+    const live = parse<ConnectorLive>(c.live_json);
+    const facts = (live?.facts ?? [{ label: 'Konnektor', value: c.last_check_message }]).map((f) => (several ? { ...f, label: `${c.name}: ${f.label}` } : f));
+    const rank = { ok: 0, unknown: 1, warn: 2, bad: 3 } as const;
+    const state = live?.state ?? 'unknown';
+    comps.set(comp.key, {
+      ...comp,
+      details: [...facts, ...comp.details.filter((d) => !facts.some((f) => f.label === d.label))],
+      status: comp.status && rank[comp.status] > rank[state] ? comp.status : state,
+    });
   }
 
   // Beziehungen zu fehlenden Komponenten verwerfen

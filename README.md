@@ -69,12 +69,12 @@ syncing source code through a file-sync service or a proprietary mechanism.
 - **Run commands** on a machine from the browser (admins only): off by default, can only be enabled locally on the machine (`commands on`, optionally time-limited), password on every run, audited, never as root
 - **Remote desktop** in the browser (VNC via noVNC through an outbound agent tunnel; the agent can install a VNC server)
 - Install pending OS/app updates from a machine's Patches tab (never reboots) and a security-update alert in the top bar; installer script download per OS; agent autostart switch
-- Service connectors with vault-backed credentials (GitHub first)
+- Service connectors with vault-backed credentials (GitHub; Vercel and Supabase read-only with live data in the architecture map)
 - Plain HTML/CSS/JS web UI – no frontend build step
 - Audit log for security-relevant actions; login/enroll rate limiting, SSRF-hardened monitors, allowlisted manifest commands, updates with `npm ci --ignore-scripts` and a sanitized environment (optional signed-commit check)
 
 See [IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) for what is implemented and what is
-still planned (further service connectors: GitLab, Supabase, Vercel, Brevo, IONOS).
+still planned (further service connectors: GitLab, Brevo, IONOS).
 
 ## Requirements
 
