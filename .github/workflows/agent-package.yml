@@ -64,7 +64,7 @@ jobs:
       - name: Installieren, anmelden, erneut installieren, entfernen
         shell: pwsh
         run: node packaging/smoke-test.mjs win32 release/DevDeck-Agent-Setup.exe
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: |
@@ -93,7 +93,7 @@ jobs:
           done
       - name: Installieren, anmelden, erneut installieren, entfernen
         run: node packaging/smoke-test.mjs darwin release/DevDeck-Agent-macOS-arm64.pkg
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: |
