@@ -1,5 +1,4 @@
 import { randomUUID } from 'node:crypto';
-import path from 'node:path';
 import { Router } from 'express';
 import { AppError, agentSupportsAction, type WorkspaceDto } from '@devdeck/shared';
 import {
@@ -13,6 +12,8 @@ import type { AppContext } from '../context.js';
 import { assertMachineUsable, requireProjectRole, requireUser } from '../auth/middleware.js';
 import { enqueueCommand, requestWorkspaceStatus, syncLogForProject } from '../services/provisioning.js';
 import { audit } from '../services/audit.js';
+import { assertInsideMachineRoot } from '../services/machinePaths.js';
+import { gitConnector, releaseWorkspaceSecrets } from '../services/workspaceSecrets.js';
 
 interface WorkspaceRow {
   id: string;
@@ -76,31 +77,6 @@ export function workspaceRoutes(ctx: AppContext): Router {
     const row = db.get<WorkspaceRow>(`SELECT ${WS_COLUMNS} FROM workspaces WHERE id = ?`, id);
     if (!row) throw new AppError('NOT_FOUND', 'Workspace nicht gefunden');
     return row;
-  }
-
-  /**
-   * Der Agent darf nur unterhalb seines Workspace-Roots arbeiten (Sicherheitsregel). Das prüfen wir schon beim
-   * Registrieren/Ändern, damit der Fehler nicht erst beim Sync auftaucht. Pfadlogik je nach Plattform der Maschine.
-   */
-  function assertInsideMachineRoot(machineId: string | null, localPath: string): void {
-    if (!machineId) return;
-    const m = db.get<{ name: string; platform: string; workspace_root: string | null }>(
-      'SELECT name, platform, workspace_root FROM machines WHERE id = ?',
-      machineId,
-    );
-    if (!m?.workspace_root) return; // Root (noch) unbekannt – der Agent prüft selbst
-    const p = m.platform === 'win32' ? path.win32 : path.posix;
-    const norm = (v: string): string => (m.platform === 'win32' ? v.toLowerCase() : v);
-    const root = norm(p.resolve(m.workspace_root));
-    const target = norm(p.resolve(localPath));
-    const rel = p.relative(root, target);
-    if (!p.isAbsolute(localPath) || rel.startsWith('..') || p.isAbsolute(rel)) {
-      throw new AppError(
-        'VALIDATION',
-        `Der Pfad muss unterhalb des Workspace-Roots von „${m.name}“ liegen: ${m.workspace_root} ` +
-          `(z. B. ${p.join(m.workspace_root, 'projektname')}). Den Root kannst du unter Maschinen ändern.`,
-      );
-    }
   }
 
   // Command an die Maschine eines Workspaces schicken
@@ -173,7 +149,7 @@ export function workspaceRoutes(ctx: AppContext): Router {
 
       if (machineId) assertMachineUsable(db, machineId, req.project!.id, req.user!);
 
-      assertInsideMachineRoot(machineId, localPath);
+      assertInsideMachineRoot(db, machineId, localPath);
       const existing = db.get<{ id: string }>(
         `SELECT id FROM workspaces WHERE project_id = ? AND machine_id IS ? AND local_path = ?`,
         req.project!.id,
@@ -267,7 +243,7 @@ export function workspaceRoutes(ctx: AppContext): Router {
       if (machineId && machineId !== ws.machine_id) assertMachineUsable(db, machineId, ws.project_id, user);
       const effectiveMachine = machineId ?? ws.machine_id;
       const effectivePath = localPath ?? ws.local_path;
-      if (localPath || machineId) assertInsideMachineRoot(effectiveMachine, effectivePath);
+      if (localPath || machineId) assertInsideMachineRoot(db, effectiveMachine, effectivePath);
       if (localPath || machineId) {
         const clash = db.get<{ id: string }>(
           'SELECT id FROM workspaces WHERE project_id = ? AND machine_id IS ? AND local_path = ? AND id != ?',
@@ -279,6 +255,9 @@ export function workspaceRoutes(ctx: AppContext): Router {
         if (clash) throw new AppError('CONFLICT', 'Für diesen Pfad auf dieser Maschine gibt es bereits einen Workspace');
       }
 
+      const moved = effectiveMachine !== ws.machine_id || effectivePath !== ws.local_path;
+      // Freigaben gelten für genau diese Maschine und diesen Ordner: Dateien am alten Ort entfernen, auf einer anderen Maschine neu freigeben lassen
+      if (moved) releaseWorkspaceSecrets(db, ws, user.id, effectiveMachine !== ws.machine_id || effective !== 'owner');
       db.run(
         `UPDATE workspaces SET
            local_path = COALESCE(?, local_path),
@@ -549,6 +528,7 @@ export function workspaceRoutes(ctx: AppContext): Router {
         ws.id,
       );
       if (running) throw new AppError('CONFLICT', 'Für diesen Workspace läuft gerade ein Auftrag – bitte kurz warten');
+      let secretsPending: 'none' | 'queued' | 'offline' = 'none';
       db.transaction(() => {
         // Noch wartende Aufträge für diesen Workspace verwerfen
         db.run(
@@ -557,6 +537,7 @@ export function workspaceRoutes(ctx: AppContext): Router {
           new Date().toISOString(),
           ws.id,
         );
+        secretsPending = releaseWorkspaceSecrets(db, ws, user.id, true);
         db.run('DELETE FROM workspaces WHERE id = ?', ws.id);
       });
       audit(db, {
@@ -571,7 +552,7 @@ export function workspaceRoutes(ctx: AppContext): Router {
         result: 'success',
         detail: { local_path: ws.local_path },
       });
-      res.json({ data: { ok: true } });
+      res.json({ data: { ok: true, secrets_removal: secretsPending } });
     }),
   );
 
@@ -596,6 +577,9 @@ export function workspaceRoutes(ctx: AppContext): Router {
         'SELECT repo_remote, default_branch FROM projects WHERE id = ?',
         ws.project_id,
       );
+      const gitAccess = db.get<{ git_access: number }>('SELECT git_access FROM workspaces WHERE id = ?', ws.id)?.git_access;
+      const connector = gitAccess ? gitConnector(db, ws.project_id) : null;
+      const gitUrl = connector ? `https://github.com/${connector.repo}.git` : null;
       const commandId = enqueueForWorkspace(
         ws,
         'workspace.provision',
@@ -603,6 +587,7 @@ export function workspaceRoutes(ctx: AppContext): Router {
           // Ohne eigene Angabe am Workspace gelten Repository und Standard-Branch des Projekts
           repo_remote: ws.repo_remote ?? project?.repo_remote ?? null,
           branch: ws.branch ?? project?.default_branch ?? null,
+          ...(gitUrl ? { git_repo_url: gitUrl } : {}),
         },
         user.id,
       );

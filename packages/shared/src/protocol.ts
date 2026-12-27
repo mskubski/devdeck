@@ -32,7 +32,7 @@ export const AGENT_ACTIONS = [
 ] as const;
 
 /** Aktuelle Agent-Version; ältere Agenten kennen neuere Aktionen nicht und gelten als veraltet. */
-export const CURRENT_AGENT_VERSION = '0.23.1';
+export const CURRENT_AGENT_VERSION = '0.24.0';
 
 function versionParts(v: string): number[] {
   return v.split('.').map((p) => Number.parseInt(p, 10) || 0);
@@ -78,6 +78,8 @@ export const MIN_AGENT_VERSION_FOR_ACTION: Partial<Record<string, string>> = {
   watchdog: '0.21.0',
   // Claude-Hooks beim Sync/Provisionieren eintragen
   claude_hooks: '0.22.0',
+  // Projekte je Maschine: Secrets nach Einstellung, Git-Token auf Abruf
+  'env.refresh': '0.24.0',
 };
 
 export function agentSupportsAction(version: string | null | undefined, action: string): boolean {

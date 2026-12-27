@@ -78,6 +78,7 @@ function toMachineDto(row: MachineRecord, updates: Map<string, LastUpdate>): Mac
     autostart: parseAutostart(row.autostart_json),
     agent_can_autostart: agentSupportsAction(row.agent_version, 'agent.autostart'),
     agent_can_install_patches: agentSupportsAction(row.agent_version, 'patches.install'),
+    agent_can_projects: agentSupportsAction(row.agent_version, 'env.refresh'),
     remote: parseRemote(row.remote_json),
     agent_can_remote: agentSupportsAction(row.agent_version, 'remote.open'),
     remote_password_set: Boolean(row.remote_secret_ref),

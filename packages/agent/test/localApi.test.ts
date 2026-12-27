@@ -2,7 +2,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import '../src/actions/all.js';
-import { envLine } from '../src/actions/envRefresh.js';
+import { envLine } from '../src/secretFiles.js';
 import type { AgentConfig } from '../src/config.js';
 import { startLocalApi } from '../src/localApi.js';
 import { setProbeRetryDelayForTests, runProbe } from '../src/probes.js';

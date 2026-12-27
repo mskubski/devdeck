@@ -36,6 +36,22 @@ function effectiveRole(
   return getProjectMembership(db, projectId, userId) ?? (isSystemAdmin ? 'owner' : null);
 }
 
+/** Secrets, die der Maschinenbesitzer in dieser Umgebung erhalten darf und die einen Wert haben (ohne sie zu entschlüsseln). */
+export function deliverableSecrets(
+  db: Database,
+  vault: VaultService,
+  projectId: string,
+  ownerUserId: string,
+  ownerIsAdmin: boolean,
+  environment: string,
+): SecretRow[] {
+  const role = effectiveRole(db, projectId, ownerUserId, ownerIsAdmin);
+  if (!role) return [];
+  return db
+    .all<SecretRow>('SELECT id, name, kind, vault_reference, version FROM secrets WHERE project_id = ? AND environment = ? ORDER BY name, id', projectId, environment)
+    .filter((s) => secretCapabilitiesFor(db, s.id, ownerUserId, role).has(s.kind === 'file' ? 'secret.file.deploy' : 'secret.use') && vault.has(s.vault_reference));
+}
+
 /** Autorisierte Secrets eines Projekts/Environments für den Maschinenbesitzer projizieren. */
 export function projectSecretsFor(
   db: Database,
@@ -46,25 +62,10 @@ export function projectSecretsFor(
   environment: string,
 ): ProjectedSecrets {
   const result: ProjectedSecrets = { env: {}, files: [] };
-  const role = effectiveRole(db, projectId, ownerUserId, ownerIsAdmin);
-  if (!role) return result;
-
-  const secrets = db.all<SecretRow>(
-    `SELECT id, name, kind, vault_reference, version FROM secrets
-     WHERE project_id = ? AND environment = ?`,
-    projectId,
-    environment,
-  );
-
-  for (const secret of secrets) {
-    const caps = secretCapabilitiesFor(db, secret.id, ownerUserId, role);
+  for (const secret of deliverableSecrets(db, vault, projectId, ownerUserId, ownerIsAdmin, environment)) {
     if (secret.kind === 'env') {
-      if (!caps.has('secret.use')) continue;
-      if (!vault.has(secret.vault_reference)) continue;
       result.env[secret.name] = vault.getString(secret.vault_reference);
     } else if (secret.kind === 'file') {
-      if (!caps.has('secret.file.deploy')) continue;
-      if (!vault.has(secret.vault_reference)) continue;
       const content = vault.getString(secret.vault_reference);
       const targets = db.all<TargetRow>(
         'SELECT target_path, file_mode FROM secret_targets WHERE secret_id = ?',

@@ -13,7 +13,10 @@ import {
   setActiveConfigPath,
   type AgentConfig,
 } from './config.js';
+import { spawnTool } from '@devdeck/shared';
 import { ServerClient } from './client.js';
+import { runGitCredential } from './gitAccess.js';
+import { fetchRunSecrets } from './secretRun.js';
 import { startHeartbeat } from './heartbeat.js';
 import { startWorker } from './worker.js';
 import { startSessionScanner } from './sessionScanner.js';
@@ -28,19 +31,29 @@ import { cleanupPackageUpdate } from './packageInstall.js';
 import { parseAnswers, runSetup, stopRunningAgent } from './setup.js';
 
 interface CliArgs {
-  command: 'start' | 'enroll' | 'status' | 'autostart' | 'start-background' | 'commands' | 'setup' | 'stop';
+  command: 'start' | 'enroll' | 'status' | 'autostart' | 'start-background' | 'commands' | 'setup' | 'stop' | 'run' | 'git-credential';
   server?: string;
   token?: string;
   name?: string;
   workspaceRoot?: string;
   configPath: string;
   answers?: string;
+  workspace?: string;
+  /** `run`: alles nach `--` */
+  rest?: string[];
+  /** `git-credential`: von Git angehängt (get|store|erase) */
+  operation?: string;
 }
 
 function parseArgs(argv: string[]): CliArgs {
   const args: CliArgs = { command: 'start', configPath: defaultConfigPath() };
   const [cmd, ...rest] = argv;
-  if (cmd === 'enroll' || cmd === 'status' || cmd === 'start' || cmd === 'autostart' || cmd === 'start-background' || cmd === 'commands' || cmd === 'setup' || cmd === 'stop') args.command = cmd;
+  if (cmd === 'run') {
+    const at = rest.indexOf('--');
+    args.rest = at === -1 ? rest.splice(0) : rest.splice(at).slice(1);
+  }
+  if (cmd === 'git-credential') args.operation = rest.at(-1);
+  if (cmd === 'enroll' || cmd === 'status' || cmd === 'start' || cmd === 'autostart' || cmd === 'start-background' || cmd === 'commands' || cmd === 'setup' || cmd === 'stop' || cmd === 'run' || cmd === 'git-credential') args.command = cmd;
   for (let i = 0; i < rest.length; i += 1) {
     const key = rest[i];
     const value = rest[i + 1];
@@ -58,6 +71,9 @@ function parseArgs(argv: string[]): CliArgs {
       i += 1;
     } else if (key === '--answers' && value) {
       args.answers = value;
+      i += 1;
+    } else if (key === '--workspace' && value) {
+      args.workspace = value;
       i += 1;
     } else if (key === '--config' && value) {
       args.configPath = value;
@@ -189,8 +205,47 @@ function runCommandsCli(args: CliArgs, argv: string[]): void {
   }
 }
 
+/** devdeck-agent run -- <Befehl>: Befehl mit den Secrets des Projekts starten, in dessen Ordner man gerade steht. */
+async function runWithSecrets(args: CliArgs): Promise<void> {
+  const [program, ...rest] = args.rest ?? [];
+  const config = loadAgentConfig(args.configPath);
+  if (!program || !config?.machineToken) {
+    console.error(program ? 'Dieser Agent ist noch nicht mit DevDeck verbunden.' : 'Aufruf: node packages/agent/dist/index.js run -- <Befehl> [Argumente]');
+    process.exitCode = 2;
+    return;
+  }
+  const { environment, env } = await fetchRunSecrets(new ServerClient(config), process.cwd());
+  console.error(`[devdeck] ${Object.keys(env).length} Secret(s) aus „${environment}“ bereitgestellt.`);
+  const child = spawnTool(program, rest, { cwd: process.cwd(), env: { ...process.env, ...env } });
+  process.exitCode = await new Promise<number>((resolve) => {
+    child.on('error', (err) => {
+      console.error(`Befehl konnte nicht gestartet werden: ${err.message}`);
+      resolve(127);
+    });
+    child.on('exit', (code, signal) => resolve(code ?? (signal ? 128 : 1)));
+  });
+}
+
+async function readStdin(): Promise<string> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 async function main(): Promise<void> {
   const args = parseArgs(process.argv.slice(2));
+  if (args.command === 'run') {
+    await runWithSecrets(args);
+    return;
+  }
+  if (args.command === 'git-credential') {
+    const config = loadAgentConfig(args.configPath);
+    if (!config || !args.workspace) return;
+    const { out, error } = await runGitCredential(new ServerClient(config), args.workspace, args.operation ?? '', await readStdin());
+    if (error) console.error(`[DevDeck] Kein GitHub-Token: ${error}`);
+    process.stdout.write(out);
+    return;
+  }
   if (args.command === 'enroll') {
     await runEnroll(args);
     return;

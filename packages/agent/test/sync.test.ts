@@ -216,6 +216,7 @@ describe('workspace.sync / workspace.provision (Agent)', () => {
   it('agent.configure ändert den Workspace-Root zur Laufzeit', async () => {
     const { client, config } = contextFor();
     const cfgFile = path.join(root, 'agent.json');
+    const previous = process.env.DEVDECK_AGENT_CONFIG;
     process.env.DEVDECK_AGENT_CONFIG = cfgFile;
     const newRoot = path.join(root, 'neuer-root');
     try {
@@ -232,7 +233,7 @@ describe('workspace.sync / workspace.provision (Agent)', () => {
         getAction('agent.configure')!({ client, config, payload: { workspace_root: 'relativ' } }),
       ).rejects.toMatchObject({ code: 'VALIDATION' });
     } finally {
-      delete process.env.DEVDECK_AGENT_CONFIG;
+      process.env.DEVDECK_AGENT_CONFIG = previous;
     }
   });
 

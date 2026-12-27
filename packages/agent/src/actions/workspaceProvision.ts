@@ -3,10 +3,11 @@ import path from 'node:path';
 import { AppError } from '@devdeck/shared';
 import { registerAction } from './index.js';
 import { applyHooksFromPayload } from './claudeHooksStep.js';
-import { envLine } from './envRefresh.js';
+import { deliverSecrets } from './envRefresh.js';
 import { resolveWorkspacePath } from './workspaceStatus.js';
 import { loadManifest } from '../manifest.js';
-import { clone, gitStatus, isGitRepo, pullFFOnly } from '../git.js';
+import { clone as gitClone, git, gitStatus, isGitRepo, pullFFOnly } from '../git.js';
+import { canRead, credentialConfig, sameRepo } from '../gitAccess.js';
 import { buildReadiness } from '../readiness.js';
 import { installDependencies, lockfileHash } from '../dependencies.js';
 import { checkTool, requiredTools } from '../tools.js';
@@ -48,6 +49,23 @@ registerAction('workspace.provision', async (ctx) => {
   const workspaceId =
     typeof ctx.payload.workspace_id === 'string' ? ctx.payload.workspace_id : null;
 
+  // Nur gesetzt, wenn das GitHub-Token aus DevDeck für diesen Workspace freigegeben ist
+  const gitRepoUrl = typeof ctx.payload.git_repo_url === 'string' && workspaceId ? ctx.payload.git_repo_url : null;
+  const adopt = ctx.payload.adopt === true;
+  let cloned = false;
+
+  /** Mit den eigenen Zugangsdaten der Maschine klonen; reichen sie nicht, mit dem Token aus DevDeck. */
+  const clone = async (remote: string): Promise<void> => {
+    cloned = true;
+    if (!adopt && !gitRepoUrl) return gitClone(remote, workspacePath, branch);
+    if (await canRead(remote)) return gitClone(remote, workspacePath, branch);
+    if (gitRepoUrl) return gitClone(gitRepoUrl, workspacePath, branch, credentialConfig(workspaceId!));
+    throw new AppError(
+      'GIT_UNREACHABLE',
+      'Kein Zugriff auf das Repository: Diese Maschine hat keine passenden eigenen Zugangsdaten, und das GitHub-Token aus DevDeck ist für sie nicht freigegeben (oder das Projekt hat keinen GitHub-Konnektor).',
+    );
+  };
+
   // --- 1) Clone (nur wenn Verzeichnis/Repo fehlt) ---
   if (!fs.existsSync(workspacePath)) {
     if (!repoRemote) {
@@ -57,7 +75,7 @@ registerAction('workspace.provision', async (ctx) => {
       );
     }
     fs.mkdirSync(path.dirname(workspacePath), { recursive: true });
-    await clone(repoRemote, workspacePath, branch);
+    await clone(repoRemote);
     steps.push(step('clone', `von ${repoRemote}`));
   } else {
     steps.push(step('clone', 'bestehend – übersprungen'));
@@ -77,19 +95,29 @@ registerAction('workspace.provision', async (ctx) => {
       );
     }
     if (!repoRemote) throw new AppError('VALIDATION', 'Kein Git-Repository und kein repo_remote');
-    await clone(repoRemote, workspacePath, branch);
+    await clone(repoRemote);
     steps.push(step('clone', 'in bestehendes leeres Verzeichnis'));
   }
 
+  // Vorhandener Ordner: Nur übernehmen, wenn er wirklich dieses Projekt enthält – sonst landeten Secrets im falschen Ordner
+  if (adopt && !cloned && repoRemote) {
+    const origin = await git(workspacePath, ['remote', 'get-url', 'origin']);
+    if (origin.code !== 0 || (!sameRepo(origin.stdout, repoRemote) && !(gitRepoUrl && sameRepo(origin.stdout, gitRepoUrl)))) {
+      throw new AppError('CONFLICT', 'In diesem Ordner liegt schon ein anderes Repository – bitte einen anderen Ordner wählen');
+    }
+  }
+
   const before = await gitStatus(workspacePath);
-  if (before.dirty) {
+  if (before.dirty && adopt) {
+    steps.push(step('git_update', 'übersprungen: lokale Änderungen vorhanden'));
+  } else if (before.dirty) {
     throw new AppError(
       'GIT_DIRTY',
       'Lokale Änderungen vorhanden – Provisioning stoppt, damit nichts überschrieben wird',
       { files: before.files.slice(0, 50) },
     );
   }
-  if (before.branch && before.behind > 0) {
+  if (!before.dirty && before.branch && before.behind > 0) {
     await pullFFOnly(workspacePath);
     steps.push(step('git_update', 'pull --ff-only'));
   }
@@ -141,29 +169,16 @@ registerAction('workspace.provision', async (ctx) => {
   }
 
   // --- 4+5) Secrets & .env projektieren (Vault-Endpunkt, Phase G) ---
-  const secretsRes = await ctx.client.request('POST', '/api/agent/secrets/fetch', {
-    body: { workspace_id: workspaceId, local_path: workspacePath, include: ['env', 'files'] },
-  });
   let secretsStep = 'skipped';
-  if (secretsRes.status === 200 && secretsRes.data) {
-    const data = secretsRes.data as {
-      env?: Record<string, string>;
-      files?: Array<{ target_path: string; content_base64: string }>;
-    };
-    const envTarget = path.basename(manifest?.environment?.target ?? '.env');
-    if (data.env && Object.keys(data.env).length > 0) {
-      const lines = Object.entries(data.env).map(([k, v]) => envLine(k, v));
-      writeFileSafe(workspacePath, envTarget, `${lines.join('\n')}\n`, { mode: 0o600 });
-      steps.push(step('env', envTarget));
-      secretsStep = 'env-written';
-    }
-    for (const file of data.files ?? []) {
-      writeFileSafe(workspacePath, path.basename(file.target_path), Buffer.from(file.content_base64, 'base64'), { mode: 0o600 });
-      steps.push(step('secret_file', path.basename(file.target_path)));
-      secretsStep = 'files-written';
-    }
-  } else {
-    steps.push(step('secrets', 'Vault-Endpunkt nicht verfügbar – übersprungen'));
+  let secrets: Awaited<ReturnType<typeof deliverSecrets>> | null = null;
+  try {
+    secrets = await deliverSecrets(ctx, workspacePath, workspaceId, { needPush: cloned });
+    if (secrets.files.length > 0) secretsStep = 'files-written';
+    steps.push(step('secrets', [...secrets.files, ...secrets.conflicts.map((c) => `${c.file}: ${c.reason}`)].join(', ') || 'keine Dateien'));
+    if (secrets.git) steps.push(step('git_access', secrets.git === 'devdeck' ? 'Token aus DevDeck, auf Abruf' : secrets.git === 'own' ? 'eigene Zugangsdaten der Maschine' : 'keine Zugangsdaten'));
+  } catch (err) {
+    if (adopt) throw err;
+    steps.push(step('secrets', `übersprungen: ${err instanceof Error ? err.message : String(err)}`));
   }
 
   // --- 6) Context erzeugen (Phase F) ---

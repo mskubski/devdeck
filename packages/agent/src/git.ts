@@ -123,11 +123,10 @@ export async function gitStatus(cwd: string): Promise<GitState> {
   return state;
 }
 
-export async function clone(url: string, targetDir: string, branch?: string | null): Promise<void> {
+export async function clone(url: string, targetDir: string, branch?: string | null, config: Array<[string, string]> = []): Promise<void> {
   // Optionen müssen VOR `--` stehen, sonst interpretiert Git sie als Pfade.
-  const args = branch
-    ? ['clone', '--branch', branch, '--', url, targetDir]
-    : ['clone', '--', url, targetDir];
+  // `clone -c` trägt die Einstellungen vor dem ersten Abruf in das neue Repository ein.
+  const args = ['clone', ...config.flatMap(([k, v]) => ['-c', `${k}=${v}`]), ...(branch ? ['--branch', branch] : []), '--', url, targetDir];
   const res = await git(process.cwd(), args, 10 * 60_000);
   if (res.code !== 0) throw gitError(res, 'clone');
 

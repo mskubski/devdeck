@@ -17,6 +17,7 @@ import { runAlertTick } from './services/alerts/engine.js';
 import { runReplicaTick } from './services/backupReplicas.js';
 import { runMonitorTick } from './services/monitoring.js';
 import { runRetention } from './services/retention.js';
+import { runSecretDeliveryTick } from './services/workspaceSecrets.js';
 import { requestWorkspaceStatus, sweepExpiredCommands, sweepOfflineAgents } from './services/provisioning.js';
 import type { UserRecord } from './auth/middleware.js';
 import { runAutoUpdateTick } from './services/autoUpdate.js';
@@ -204,6 +205,15 @@ export async function startServer(
     }
   }, 20_000);
   replicaTimer.unref();
+  // Geänderte Secrets an die Maschinen verteilen, die sie nutzen dürfen: alle 30 Sekunden
+  const secretTimer = setInterval(() => {
+    try {
+      runSecretDeliveryTick(ctx);
+    } catch (err) {
+      console.error('[DevDeck] Verteilen der Secrets fehlgeschlagen:', err instanceof Error ? err.message : err);
+    }
+  }, 30_000);
+  secretTimer.unref();
   // GitHub-Issue-Abgleich (nur für Projekte mit aktiviertem Abgleich): alle 5 Minuten; lokale Änderungen stoßen ihn zusätzlich sofort an
   const issueSyncTimer = setInterval(() => void runAllIssueSyncs(ctx).catch((err) => console.error('[DevDeck] Issue-Abgleich fehlgeschlagen:', err)), 5 * 60_000);
   issueSyncTimer.unref();
@@ -254,6 +264,7 @@ export async function startServer(
     server,
     close: () => (closing ??= (async () => {
       clearInterval(sweeper);
+      clearInterval(secretTimer);
       clearTimeout(confirmTimer);
       clearInterval(backupTimer);
       clearInterval(logTimer);

@@ -628,3 +628,15 @@ td .shell-cmd { display: block; min-width: 14rem; }
 .live-facts div { display: flex; gap: 8px; }
 .live-facts dt { min-width: 92px; }
 .live-facts dd { margin: 0; overflow-wrap: anywhere; }
+
+/* Projekte je Maschine */
+.mp-project { padding: var(--space-3) 0; border-top: 1px solid var(--border); }
+.mp-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.mp-head .toggle { margin: 0; }
+.mp-ws { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); margin: var(--space-2) 0 0 52px; }
+.mp-info { min-width: 0; overflow-wrap: anywhere; display: grid; gap: 4px; }
+.mp-ws .actions { display: flex; flex: none; gap: 4px; }
+.mp-warn { color: var(--warn); }
+.modal .toggle { white-space: normal; }
+.modal [hidden] { display: none !important; }
+@media (max-width: 600px) { .mp-ws { flex-direction: column; margin-left: 0; } }

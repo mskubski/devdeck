@@ -3,6 +3,10 @@
 ## Unreleased - 2026-10-23
 
 ### Added
+- **Projekte je Maschine** (Agent 0.24.0, Migration v33): Neuer Tab „Projekte“ auf der Maschinenseite. Projekt einschalten, und die Maschine lädt es selbst herunter, installiert Abhängigkeiten und bekommt die Secrets; ist sie offline, holt sie das innerhalb von 7 Tagen nach. Vorhandene Ordner werden übernommen, eigene Änderungen bleiben.
+- **Secrets je Maschine und Projekt**: als `.env`, `credentials.md`, beides, nur auf Abruf oder gar nicht. Staging und Produktion geben nur Owner oder Admins mit ihrem Passwort frei. Geänderte Secrets kommen von selbst an, entzogene werden gelöscht. Eigene oder geänderte Dateien werden nie ungefragt überschrieben, versionierte nie.
+- **GitHub-Zugang für Maschinen**: Eigene Zugangsdaten zuerst, sonst holt Git das Token des GitHub-Konnektors bei jedem Zugriff aus DevDeck (nur für das Repository des Projekts, abschaltbar, nie auf der Platte).
+- `devdeck env run` nutzt auf eingerichteten Maschinen den Agent und braucht dort keine eigene Anmeldung mehr.
 - **Alarme per Telegram und E-Mail** (Migration v30): Neue Seite „Alarme“ (Admins). DevDeck meldet Ausfälle, fehlgeschlagene Backups, Kopien und Server-Updates sowie Warnungen (z. B. volle Platte, ablaufendes Zertifikat, Sicherheitsupdates), gibt Entwarnung und wiederholt bestehende Fehler einmal täglich. Je Kanal einstellbar: nur Fehler oder auch Warnungen. Bot-Token und SMTP-Passwort liegen verschlüsselt im Vault.
 - **Server-Wächter** (Agent 0.21.0): Der Agent einer gewählten Maschine prüft jede Minute den DevDeck-Server und meldet dessen Ausfall und Rückkehr selbst per Telegram.
 - **Sicheres Server-Update:** Vor dem Umschalten startet der neue Stand zur Probe mit einer Kopie der Datenbank. Startet er nach dem Update trotzdem dreimal nicht richtig, geht DevDeck selbst auf den vorherigen Code zurück und meldet es – außer die Datenbank wurde schon umgebaut, dann bleibt alles stehen und ein Mensch entscheidet. Agents werden erst beauftragt, wenn der neue Stand läuft. Ein Stand, der nicht gestartet ist, wird nachts nicht erneut versucht.

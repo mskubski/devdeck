@@ -6,3 +6,5 @@ export * from './importParsers.js';
 export * from './architecture.js';
 export * from './backup.js';
 export * from './monitoring.js';
+export * from './machineProjects.js';
+export * from './spawnTool.js';

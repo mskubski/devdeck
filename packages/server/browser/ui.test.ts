@@ -121,4 +121,45 @@ describe('Web-UI im Browser', () => {
     const res = await srv.request('POST', '/api/agent/enroll', { body: { enrollment_token: code.split('#')[1], name: 'pc', platform: 'windows' } });
     expect(res.status).toBe(201);
   });
+
+  it('richtet ein Projekt auf einer Maschine ein; Produktion verlangt das Passwort', async () => {
+    await login();
+    const cookie = await srv.login(TEST_ADMIN.email, TEST_ADMIN.password);
+    const { machineId } = await srv.enroll(cookie, 'werkstatt');
+    srv.ctx.db.run(`UPDATE machines SET agent_version = '0.24.0', agent_status = 'online', platform = 'linux', workspace_root = '/home/a/dev' WHERE id = ?`, machineId);
+    const project = await srv.request('POST', '/api/projects', { cookie, body: { name: 'Ladeprojekt', repo_remote: 'https://github.com/acme/laden.git' } });
+    const id = project.body.data.id;
+    await page.goto(`${srv.base}/#/machines/${machineId}?tab=projects`);
+    const toggle = page.locator(`label.toggle:has([data-project="${id}"])`);
+    await toggle.click();
+    expect(await page.inputValue('.modal [name=local_path]')).toBe('/home/a/dev/ladeprojekt');
+    expect(await page.inputValue('.modal [name=secret_mode]')).toBe('env_credentials');
+    expect(await page.isVisible('.modal [name=password]')).toBe(false);
+    await page.selectOption('.modal [name=secret_environment]', 'production');
+    await page.fill('.modal [name=password]', 'falsch-falsch');
+    await page.click('.modal [type=submit]');
+    await page.locator('.modal .error', { hasText: 'Passwort ist falsch' }).waitFor();
+    await page.fill('.modal [name=password]', TEST_ADMIN.password);
+    await page.click('.modal [type=submit]');
+    await page.waitForSelector('.modal', { state: 'detached' });
+    await page.locator('.mp-ws', { hasText: '/home/a/dev/ladeprojekt' }).waitFor();
+    expect(await page.locator(`[data-project="${id}"]`).isChecked()).toBe(true);
+
+    srv.ctx.db.run(`UPDATE agent_commands SET status = 'done'`);
+    srv.ctx.db.run(`UPDATE workspaces SET secrets_state_json = ? WHERE project_id = ?`, JSON.stringify({ at: new Date().toISOString(), files: ['.env'], conflicts: [{ file: 'credentials.md', reason: 'Eigene Datei auf der Maschine – nicht überschrieben' }], git: 'own' }), id);
+    await page.reload();
+    await page.locator('.mp-warn', { hasText: 'nicht überschrieben' }).waitFor();
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+      if (process.env.DEVDECK_SHOTS) await page.screenshot({ path: `${process.env.DEVDECK_SHOTS}/projects-${width}.png` });
+    }
+    await page.click('[data-act=settings]');
+    await page.waitForSelector('.modal');
+    if (process.env.DEVDECK_SHOTS) await page.screenshot({ path: `${process.env.DEVDECK_SHOTS}/dialog-390.png` });
+    await page.click('#modal-cancel');
+    await toggle.click();
+    await page.locator('.modal button', { hasText: 'Entfernen' }).click();
+    await page.locator('.mp-ws').waitFor({ state: 'detached' });
+  });
 });

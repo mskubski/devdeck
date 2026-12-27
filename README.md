@@ -183,6 +183,15 @@ checks the server every minute and notifies you via Telegram directly.
 
 Alternatively, for all systems (Windows, Linux, macOS), either download an install script (`install-devdeck-agent.ps1` / `.sh`) or copy the commands. The script checks git and Node.js ≥ 22.5, asks for install folder, workspace root, machine name and whether to start the agent at login/boot, then clones, builds, enrolls, sets up autostart and starts the agent. Scripts are generated in the browser; the token is not stored. The agent CLI also offers `autostart on|off|status` and `start-background`.
 
+### Projects on a machine
+
+On a machine's **Projects** tab (agent ≥ 0.24.0) you switch on the projects to work on there. The machine clones the repository, installs dependencies and receives the approved secrets; if it is offline, it does so when it reconnects within 7 days. An existing checkout of the same repository is adopted without touching local changes.
+
+- **Secrets** per machine and project: `.env`, `credentials.md`, both, on demand (`devdeck env run -- <cmd>`) or none. Maintainers approve *development*; *staging* and *production* need a project owner or admin plus their password. The server enforces this, not the agent. Changed secrets are delivered automatically, revoked ones are removed.
+- **Files** are readable only by the machine's user and excluded from git before they are written. Files you created or edited are never overwritten without confirmation, tracked files never.
+- **GitHub**: the machine's own credentials are used first. Otherwise git requests the project's GitHub connector token from DevDeck for each access, if you allowed it; it is limited to the project's repository and not stored on the machine.
+- **Limits**: whoever uses the machine can read the secrets approved for it, and a machine that is switched off cannot delete anything. If one is lost, revoke it and rotate the credentials. Without HTTPS, secrets cross your network unencrypted.
+
 ### Installing patches
 
 On a machine's **Patches** tab pending updates can be installed one by one or several at once (Windows Update Agent + winget, apt/dnf, softwareupdate + Homebrew). The agent only installs what a fresh scan reports as pending (allowlisted action `patches.install`, strictly validated ids, no shell). A required **reboot is never performed**, only shown. Needs agent 0.15.0, owner/admin, and elevated rights on the machine (Windows: agent run as administrator; Linux/macOS: root or passwordless sudo). Machines with pending security updates show a shield alert in the top bar.
@@ -242,7 +251,7 @@ API: `GET|POST /api/projects/:id/backup-jobs`, `PATCH|DELETE …/:jobId`, `POST 
 
 **Projects → Workspaces → Import** (maintainers): the agent reads `CHANGELOG.md`, `ROADMAP.md`/`TODO.md`, `.env` and `credentials.md` in the
 workspace, shows a preview (secret names, never values) and imports changelog entries, tasks and secrets (encrypted in the vault, chosen environment)
-after confirmation. Safe to repeat. Environments: *development* = local work with test values (the only one DevDeck writes into a workspace `.env` by default), *staging* = rehearsal environment mirroring live with test data, *production* = live operation with the real keys and accounts. Workspace sync also writes the generated context to `.devdeck/` and coding rules to `.claude/rules/devdeck.md`
+after confirmation. Safe to repeat. Environments: *development* = local work with test values (the only one a machine receives unless more is approved), *staging* = rehearsal environment mirroring live with test data, *production* = live operation with the real keys and accounts. Workspace sync also writes the generated context to `.devdeck/` and coding rules to `.claude/rules/devdeck.md`
 (both locally git-excluded, so the repository stays clean); put `<!-- devdeck:rules-included -->` in your `CLAUDE.md` to opt out.
 
 ### CLI

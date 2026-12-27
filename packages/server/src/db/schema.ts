@@ -729,6 +729,16 @@ const MIGRATIONS: string[] = [
   `
   ALTER TABLE project_connectors ADD COLUMN live_json TEXT;
   `,
+  // v33 – Projekte je Maschine: wie Secrets auf die Maschine kommen und ob Git dort das Token aus DevDeck nutzen darf.
+  // secret_mode NULL = nie eingerichtet (bisheriges Verhalten: nur beim Provisionieren, nur development)
+  `
+  ALTER TABLE workspaces ADD COLUMN secret_mode TEXT;
+  ALTER TABLE workspaces ADD COLUMN secret_environment TEXT NOT NULL DEFAULT 'development';
+  ALTER TABLE workspaces ADD COLUMN git_access INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE workspaces ADD COLUMN secrets_revision TEXT;
+  ALTER TABLE workspaces ADD COLUMN secrets_attempt_at TEXT;
+  ALTER TABLE workspaces ADD COLUMN secrets_state_json TEXT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

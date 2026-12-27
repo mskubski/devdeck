@@ -3,6 +3,7 @@ import { autostartSwitch, bindAutostart } from '../lib/autostart.js';
 import { $, $$, esc, badge, fmtDate, timeAgo, toast, formModal, confirmModal, closeModal } from '../lib/ui.js';
 import { icon } from '../lib/icons.js';
 import { remoteTab } from './machineRemote.js';
+import { projectsTab } from './machineProjects.js';
 import { shellTab } from './machineShell.js';
 
 const PLATFORM = { win32: 'Windows', linux: 'Linux', darwin: 'macOS' };
@@ -424,6 +425,7 @@ async function logsTab(el, m) {
 /** Weitere Tabs (Einstellungen, Action-Log, …) kommen hier später dazu. */
 const TABS = [
   { key: 'main', label: 'Übersicht', render: mainTab },
+  { key: 'projects', label: 'Projekte', render: projectsTab },
   { key: 'inventory', label: 'Inventar', render: inventoryTab },
   { key: 'applications', label: 'Anwendungen', render: applicationsTab },
   { key: 'patches', label: 'Patches', render: patchesTab },

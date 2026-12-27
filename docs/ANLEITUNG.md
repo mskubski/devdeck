@@ -155,6 +155,23 @@ wird (nicht zwingend auf dem Server selbst). Pro Maschine braucht es einmalig:
 > Es gibt kein global installiertes `devdeck-agent`-Kommando – der Agent wird per `node .../dist/index.js` gestartet
 > (beim Installationsprogramm mit dem mitgelieferten Node im Programmordner).
 
+## 6b. Projekte auf eine Maschine laden
+
+Maschinen → Maschine anklicken → Tab **Projekte** (Agent ab 0.24.0). Schalter beim Projekt einschalten, dann im Dialog wählen:
+
+1. **Ordner und Branch.** Vorgeschlagen wird ein Ordner unterhalb des Workspace-Roots. Liegt das Projekt dort schon, wird es übernommen; eigene Änderungen bleiben.
+2. **Secrets:** `.env` und `credentials.md` (Vorgabe), nur eine davon, nur auf Abruf oder keine. Dazu die Umgebung. *Staging* und *production* geben nur Owner oder Admins mit ihrem Passwort frei.
+3. **GitHub-Zugang:** Die Maschine nutzt zuerst ihre eigenen Zugangsdaten. Reichen sie nicht, holt Git das Token des GitHub-Konnektors bei jedem Zugriff aus DevDeck (abschaltbar, nie auf der Platte gespeichert).
+
+Danach lädt die Maschine das Projekt herunter und installiert die Abhängigkeiten. Ist sie offline, passiert das, sobald sie sich innerhalb von 7 Tagen wieder meldet.
+
+- **Geänderte Secrets** kommen innerhalb etwa einer Minute von selbst an. Neuen Code holst du weiter mit **Sync**.
+- **„nicht überschrieben“:** Im Ordner liegt schon eine eigene oder geänderte `.env` bzw. `credentials.md`. DevDeck lässt sie stehen. Mit dem Schlüssel-Knopf kannst du sie nach Rückfrage ersetzen; fehlende Werte vorher über *Workspaces → Importieren* nach DevDeck holen.
+- **Auf Abruf:** Im Projektordner `devdeck env run -- npm run deploy`, ohne CLI `node packages/agent/dist/index.js run -- npm run deploy`.
+- **Ausschalten** löscht die unveränderten Secret-Dateien, die DevDeck angelegt hat, nie den Code.
+- **Rechner verloren?** Maschine widerrufen und die Zugangsdaten bei den Anbietern erneuern: Eine ausgeschaltete Maschine kann nichts mehr löschen.
+- Ohne HTTPS gehen Secrets unverschlüsselt durch dein Netz.
+
 ## 7. Workspace registrieren und synchronisieren
 
 1. Im Projekt → Tab **Workspaces** → **„+ Workspace registrieren“**: lokalen Pfad auf dem
