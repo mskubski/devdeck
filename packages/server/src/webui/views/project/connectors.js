@@ -37,6 +37,7 @@ export async function renderConnectors(el, project) {
         ${canManage ? `<button class="btn sm" id="btn-new">${icon('plus')}Konnektor hinzufügen</button>` : ''}</div>
       <p class="muted text-sm">Zugangsdaten (z. B. ein GitHub-Token) liegen als Secret im Vault und werden nur serverseitig verwendet.
         <strong>Vercel</strong> (Deployments, Domains) und <strong>Supabase</strong> (Status, Region, Datenbankgröße) werden nur gelesen, alle 15 Minuten aufgefrischt und erscheinen auch in der Architektur-Karte.
+        <strong>GitHub</strong> und <strong>GitLab</strong> (gitlab.com) geben Maschinen Zugang zum Repository, wenn du das unter <em>Maschine → Projekte</em> einschaltest.
         Beim GitHub-Konnektor lässt sich der <strong>Issue-Abgleich</strong> einschalten: Tasks und Known Issues werden dann in beide Richtungen mit den GitHub Issues synchronisiert (das Token braucht dafür Schreibrecht auf „Issues“).</p>
       <div class="table-wrap"><table>
         <thead><tr><th>Konnektor</th><th>Status</th><th>Zuletzt geprüft</th><th></th></tr></thead>

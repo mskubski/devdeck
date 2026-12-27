@@ -7,7 +7,7 @@ import { deliverSecrets } from './envRefresh.js';
 import { resolveWorkspacePath } from './workspaceStatus.js';
 import { loadManifest } from '../manifest.js';
 import { clone as gitClone, git, gitStatus, isGitRepo, pullFFOnly } from '../git.js';
-import { canRead, credentialConfig, sameRepo } from '../gitAccess.js';
+import { credentialConfig, readProblem, sameRepo } from '../gitAccess.js';
 import { buildReadiness } from '../readiness.js';
 import { installDependencies, lockfileHash } from '../dependencies.js';
 import { checkTool, requiredTools } from '../tools.js';
@@ -58,11 +58,15 @@ registerAction('workspace.provision', async (ctx) => {
   const clone = async (remote: string): Promise<void> => {
     cloned = true;
     if (!adopt && !gitRepoUrl) return gitClone(remote, workspacePath, branch);
-    if (await canRead(remote)) return gitClone(remote, workspacePath, branch);
-    if (gitRepoUrl) return gitClone(gitRepoUrl, workspacePath, branch, credentialConfig(workspaceId!));
+    const problem = await readProblem(remote);
+    if (!problem) return gitClone(remote, workspacePath, branch);
+    if (gitRepoUrl) return gitClone(gitRepoUrl, workspacePath, branch, credentialConfig(workspaceId!, gitRepoUrl));
+    const shown = remote.replace(/\/\/[^@/\s]*@/, '//');
+    const hint = typeof ctx.payload.git_hint === 'string' ? ` ${ctx.payload.git_hint}` : '';
     throw new AppError(
       'GIT_UNREACHABLE',
-      'Kein Zugriff auf das Repository: Diese Maschine hat keine passenden eigenen Zugangsdaten, und das GitHub-Token aus DevDeck ist für sie nicht freigegeben (oder das Projekt hat keinen GitHub-Konnektor).',
+      `Kein Zugriff auf das Repository ${shown} mit den eigenen Zugangsdaten dieser Maschine (Git: ${problem}). ` +
+        `Auf der Maschine einmal im Terminal „git ls-remote ${shown}“ ausführen und anmelden, dann hier erneut versuchen.${hint}`,
     );
   };
 

@@ -170,6 +170,24 @@ describe('Projekte und Secrets je Maschine (Server)', () => {
     expect((await agent('/secrets/fetch', { workspace_id: id, purpose: 'files' })).status).toBe(403);
   });
 
+  it('sagt, was fehlt, und versucht es nach dem Einschalten des Tokens von selbst noch einmal', async () => {
+    await api('PATCH', `/projects/${projectId}`, { repo_remote: 'https://gitlab.com/acme/wawi.git' });
+    const id = (await add()).body.data.workspace_id;
+    expect(commands('workspace.provision')[0]!.payload.git_hint).toContain('GitLab-Konnektor');
+    srv.ctx.db.run(`UPDATE agent_commands SET status = 'failed', error = 'GIT_UNREACHABLE'`);
+    const secretId = await secret('GITLAB_TOKEN', 'glpat_test', 'production');
+    await api('POST', `/projects/${projectId}/connectors`, { type: 'gitlab', name: 'GitLab', secret_id: secretId, config: { repo: 'acme/wawi' } });
+    expect((await api('GET', `/machines/${machineId}/projects`)).body.data[0]).toMatchObject({ has_git_token: true, git_provider: 'gitlab' });
+    const settings = { secret_mode: 'env_credentials', git_access: true };
+    srv.ctx.db.run(`UPDATE machines SET agent_version = '0.24.0'`);
+    expect((await api('PUT', `/workspaces/${id}/secret-settings`, settings)).body.error.message).toContain('0.24.1');
+    srv.ctx.db.run('UPDATE machines SET agent_version = ?', CURRENT_AGENT_VERSION);
+    expect((await api('PUT', `/workspaces/${id}/secret-settings`, settings)).body.data.setup_retry).toBe(true);
+    const retry = commands('workspace.provision')[1]!.payload;
+    expect(retry).toMatchObject({ git_repo_url: 'https://gitlab.com/acme/wawi.git' });
+    expect(retry.git_hint).toBeUndefined();
+  });
+
   it('gibt das GitHub-Token nur frei, wenn erlaubt, und nur für das Repository des Projekts', async () => {
     const secretId = await secret('GITHUB_TOKEN', 'ghp_test', 'production');
     await api('POST', `/projects/${projectId}/connectors`, { type: 'github', name: 'Repo', secret_id: secretId, config: { repo: 'acme/app' } });
@@ -185,6 +203,16 @@ describe('Projekte und Secrets je Maschine (Server)', () => {
     expect((await credential({}, (await srv.enroll(admin, 'anderer')).token)).status).toBe(403);
     await api('PATCH', `/projects/${projectId}`, { repo_remote: 'https://github.com/acme/neu.git' });
     expect((await credential()).status).toBe(403);
+
+    // GitLab mit Untergruppe: eigener Host und Benutzername; der GitHub-Konnektor gilt dafür nicht
+    await api('PATCH', `/projects/${projectId}`, { repo_remote: 'https://gitlab.com/acme.shop/apps/wawi.git' });
+    expect((await credential({ host: 'gitlab.com', path: 'acme.shop/apps/wawi.git' })).status).toBe(403);
+    const glSecret = await secret('GITLAB_TOKEN', 'glpat_test', 'production');
+    const gl = await api('POST', `/projects/${projectId}/connectors`, { type: 'gitlab', name: 'GitLab', secret_id: glSecret, config: { repo: 'https://gitlab.com/acme.shop/apps/wawi.git' } });
+    expect(gl.body.data.config).toEqual({ repo: 'acme.shop/apps/wawi' });
+    expect((await credential({ host: 'gitlab.com', path: 'acme.shop/apps/wawi.git' })).body.data).toEqual({ username: 'oauth2', password: 'glpat_test' });
+    expect((await credential({ host: 'github.com', path: 'acme.shop/apps/wawi.git' })).status).toBe(403);
+    expect((await agent('/secrets/fetch', { workspace_id: id, purpose: 'files' })).body.data.git).toEqual({ repo_url: 'https://gitlab.com/acme.shop/apps/wawi.git' });
     const log = srv.ctx.db.all(`SELECT * FROM audit_log WHERE action = 'git.credential'`);
     expect(log).toHaveLength(1);
     expect(JSON.stringify(log)).not.toContain('ghp_test');

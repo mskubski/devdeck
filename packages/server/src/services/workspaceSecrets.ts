@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { agentSupportsAction, writesSecretFiles, type Environment, type SecretDeliveryState, type SecretMode } from '@devdeck/shared';
+import { agentSupportsAction, writesSecretFiles, type Environment, type SecretDeliveryState, type SecretMode, gitRepoUrl, parseGitRepo, type GitProvider, type GitRepoRef } from '@devdeck/shared';
 import type { AppContext } from '../context.js';
 import type { Database } from '../db/database.js';
 import { getProjectMembership, secretCapabilitiesFor } from '../auth/middleware.js';
@@ -25,25 +25,20 @@ export interface SecretWorkspace {
 export const SECRET_WORKSPACE_COLUMNS =
   'w.id, w.project_id, w.machine_id, w.local_path, w.secret_mode, w.secret_environment, w.git_access, w.secrets_revision, w.secrets_attempt_at';
 
-/** `owner/name` eines GitHub-Repositorys (https oder SSH), sonst null. */
-export function githubRepo(url: string | null | undefined): string | null {
-  const m = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|(?:ssh:\/\/)?git@github\.com[:/])([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url?.trim() ?? '');
-  return m ? m[1]! : null;
-}
-
-/** GitHub-Konnektor des Projekts samt Repository; ist am Projekt ein anderes Repository hinterlegt, gilt der Konnektor dafür nicht. */
-export function gitConnector(db: Database, projectId: string): { secret_id: string; repo: string; vault_reference: string } | null {
+/** GitHub- oder GitLab-Konnektor für das Repository des Projekts; für ein anderes als das am Projekt hinterlegte gilt er nicht. */
+export function gitConnector(db: Database, projectId: string): (GitRepoRef & { secret_id: string; vault_reference: string }) | null {
   const project = db.get<{ repo_remote: string | null }>('SELECT repo_remote FROM projects WHERE id = ?', projectId);
-  const rows = db.all<{ secret_id: string; config_json: string; vault_reference: string }>(
-    `SELECT c.secret_id, c.config_json, s.vault_reference FROM project_connectors c JOIN secrets s ON s.id = c.secret_id
-     WHERE c.project_id = ? AND c.type = 'github' ORDER BY c.created_at`,
+  const wanted = parseGitRepo(project?.repo_remote);
+  const rows = db.all<{ type: GitProvider; secret_id: string; config_json: string; vault_reference: string }>(
+    `SELECT c.type, c.secret_id, c.config_json, s.vault_reference FROM project_connectors c JOIN secrets s ON s.id = c.secret_id
+     WHERE c.project_id = ? AND c.type IN ('github', 'gitlab') ORDER BY c.created_at`,
     projectId,
   );
   for (const row of rows) {
     const repo = String((JSON.parse(row.config_json) as { repo?: string }).repo ?? '');
     if (!repo) continue;
-    if (project?.repo_remote && githubRepo(project.repo_remote)?.toLowerCase() !== repo.toLowerCase()) continue;
-    return { secret_id: row.secret_id, repo, vault_reference: row.vault_reference };
+    if (project?.repo_remote && (wanted?.provider !== row.type || wanted.repo.toLowerCase() !== repo.toLowerCase())) continue;
+    return { provider: row.type, secret_id: row.secret_id, repo, vault_reference: row.vault_reference };
   }
   return null;
 }
@@ -56,15 +51,15 @@ export function ownerRole(db: Database, ownerId: string, projectId: string): Ret
   return getProjectMembership(db, projectId, ownerId) ?? (owner.system_role === 'admin' ? 'owner' : null);
 }
 
-/** Token des GitHub-Konnektors, falls diese Maschine es nutzen darf. */
-export function gitTokenFor(ctx: AppContext, ws: Pick<SecretWorkspace, 'project_id' | 'git_access'>, ownerId: string): { repo: string; token: () => string } | null {
+/** Token des Git-Konnektors, falls diese Maschine es nutzen darf. */
+export function gitTokenFor(ctx: AppContext, ws: Pick<SecretWorkspace, 'project_id' | 'git_access'>, ownerId: string): (GitRepoRef & { token: () => string }) | null {
   if (!ws.git_access || !ctx.vault) return null;
   const connector = gitConnector(ctx.db, ws.project_id);
   const role = ownerRole(ctx.db, ownerId, ws.project_id);
   if (!connector || !role || !ctx.vault.has(connector.vault_reference)) return null;
   if (!secretCapabilitiesFor(ctx.db, connector.secret_id, ownerId, role).has('secret.use')) return null;
   const vault = ctx.vault;
-  return { repo: connector.repo, token: () => vault.getString(connector.vault_reference) };
+  return { provider: connector.provider, repo: connector.repo, token: () => vault.getString(connector.vault_reference) };
 }
 
 /** Kennung dessen, was auf der Maschine liegen soll: Ändert sie sich, bekommt die Maschine den neuen Stand. Enthält keine Werte. */
@@ -75,7 +70,9 @@ export function secretsRevision(ctx: AppContext, ws: SecretWorkspace, owner: { i
         s.kind === 'file' ? ctx.db.all('SELECT target_path FROM secret_targets WHERE secret_id = ? ORDER BY target_path', s.id) : null,
       ])
     : null;
-  const git = gitTokenFor(ctx, ws, owner.id)?.repo ?? null;
+  const access = gitTokenFor(ctx, ws, owner.id);
+  // GitHub weiter nur als Name, sonst bekämen alle Maschinen ihre unveränderten Secrets noch einmal
+  const git = access && (access.provider === 'github' ? access.repo : gitRepoUrl(access));
   return createHash('sha256').update(JSON.stringify([ws.secret_mode, ws.secret_environment, ownerRole(ctx.db, owner.id, ws.project_id) !== null, secrets, git])).digest('hex').slice(0, 32);
 }
 

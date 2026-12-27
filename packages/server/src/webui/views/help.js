@@ -199,7 +199,7 @@ export async function renderHelp(el) {
         <p><strong>Wie kommen Secrets auf eine Maschine?</strong> Das stellst du je Maschine und Projekt unter <em>Maschinen → Maschine → Projekte</em> ein:
         <code>.env</code>, <code>credentials.md</code>, beides, nur auf Abruf oder gar nicht.</p>
         <ul>
-          <li>Entwicklungs-Secrets und den GitHub-Zugang geben Maintainer frei; <em>staging</em> und <em>production</em> nur Owner oder Admins mit ihrem Passwort.</li>
+          <li>Entwicklungs-Secrets und den Git-Zugang geben Maintainer frei; <em>staging</em> und <em>production</em> nur Owner oder Admins mit ihrem Passwort.</li>
           <li>Eigene oder von Hand geänderte Dateien überschreibt DevDeck nie von selbst. In Git versionierte Dateien bleiben immer unangetastet, neue Dateien nimmt es vorher von Git aus.</li>
           <li>Änderst du ein Secret, bekommt die Maschine es innerhalb etwa einer Minute, sobald sie online ist. Entziehst du die Freigabe, löscht sie die unveränderten Dateien wieder.</li>
           <li>Auf Abruf: <code>devdeck env run -- &lt;Befehl&gt;</code> im Projektordner startet einen Befehl mit den Werten, ohne sie zu speichern.</li>
@@ -352,7 +352,8 @@ npm run build</pre>
         <h3>Projekte auf einer Maschine</h3>
         <p>Im Tab <strong>Projekte</strong> einer Maschine (Agent ab 0.24.0) schaltest du ein, woran dort gearbeitet wird. Die Maschine lädt das Projekt herunter, installiert die Abhängigkeiten und
         bekommt die freigegebenen Secrets; ist sie offline, sobald sie sich innerhalb von 7 Tagen wieder meldet. Liegt das Projekt schon in dem Ordner, wird es übernommen, ohne deine Änderungen anzufassen.
-        Für GitHub nutzt sie zuerst ihre eigenen Zugangsdaten. Reichen die nicht, holt Git das Token des GitHub-Konnektors bei jedem Zugriff aus DevDeck, falls du das erlaubt hast.
+        Für GitHub und GitLab (gitlab.com) nutzt sie zuerst ihre eigenen Zugangsdaten. Reichen die nicht, holt Git das Token des Konnektors (Projekt → Integrationen) bei jedem Zugriff aus DevDeck, falls du das erlaubt hast.
+        Eigene Anmeldung einrichten: auf der Maschine einmal <code>git ls-remote &lt;Adresse&gt;</code> im Terminal ausführen.
         Ausschalten entfernt die Verwaltung und die von DevDeck angelegten Secret-Dateien, nie deinen Code.</p>
 
         <h3>Die drei Knöpfe pro Maschine</h3>
@@ -580,7 +581,7 @@ npm run build</pre>
         <p>Diese Teile der Spezifikation sind als Zielbild dokumentiert, aber in dieser Version noch nicht
         umgesetzt – damit das vorhandene Fundament stabil bleibt, statt halbfertige Funktionen auszuliefern:</p>
         <ul>
-          <li><strong>Weitere Service-Integrationen</strong> (GitLab, Brevo, IONOS) –
+          <li><strong>Weitere Service-Integrationen</strong> (Brevo, IONOS) –
             umgesetzt sind GitHub, Vercel und Supabase (Tab „Integrationen“), weitere folgen nach Bedarf.</li>
         </ul>`,
     },

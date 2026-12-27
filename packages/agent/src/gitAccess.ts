@@ -1,11 +1,12 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AppError } from '@devdeck/shared';
+import { AppError, GIT_PROVIDERS, parseGitRepo } from '@devdeck/shared';
 import type { ServerClient } from './client.js';
 import { activeConfigFile } from './config.js';
 import { git } from './git.js';
 
-const SECTION = 'credential.https://github.com';
+const SECTIONS = Object.values(GIT_PROVIDERS).map((p) => `credential.https://${p.host}`);
+const sectionFor = (repoUrl: string): string => `credential.${new URL(repoUrl).origin}`;
 const MARKER = 'git-credential --workspace';
 /** Ohne Rückfragen: ein unbekannter Host oder ein Schlüssel mit Passphrase soll scheitern, nicht warten. */
 const QUIET_SSH = (): Record<string, string> => ({ GIT_SSH_COMMAND: process.env.GIT_SSH_COMMAND ?? 'ssh -o BatchMode=yes -o ConnectTimeout=15' });
@@ -17,23 +18,36 @@ export function credentialHelper(workspaceId: string, entry = fileURLToPath(new 
   return `!${shell(process.execPath)} ${shell(entry)} ${MARKER} ${shell(workspaceId)} --config ${shell(path.resolve(activeConfigFile()))}`;
 }
 
-/** Git-Einstellungen für einen Workspace: andere Helfer für github.com abschalten, den von DevDeck eintragen. */
-export function credentialConfig(workspaceId: string): Array<[string, string]> {
+/** Git-Einstellungen für einen Workspace: andere Helfer für den Host des Repositorys abschalten, den von DevDeck eintragen. */
+export function credentialConfig(workspaceId: string, repoUrl: string): Array<[string, string]> {
+  const section = sectionFor(repoUrl);
   return [
-    [`${SECTION}.helper`, ''],
-    [`${SECTION}.helper`, credentialHelper(workspaceId)],
-    [`${SECTION}.useHttpPath`, 'true'],
+    [`${section}.helper`, ''],
+    [`${section}.helper`, credentialHelper(workspaceId)],
+    [`${section}.useHttpPath`, 'true'],
   ];
 }
 
-async function usesDevdeckToken(cwd: string): Promise<boolean> {
-  const res = await git(cwd, ['config', '--local', '--get-all', `${SECTION}.helper`]);
-  return res.stdout.includes(MARKER);
+/** Abschnitte der Git-Konfiguration, in denen der Helfer von DevDeck steht. */
+async function devdeckSections(cwd: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const section of SECTIONS) {
+    if ((await git(cwd, ['config', '--local', '--get-all', `${section}.helper`])).stdout.includes(MARKER)) found.push(section);
+  }
+  return found;
 }
 
 /** Kommt die Maschine mit ihren eigenen Zugangsdaten an das Repository? */
 export async function canRead(remote: string, cwd = process.cwd()): Promise<boolean> {
-  return (await git(cwd, ['ls-remote', '--', remote, 'HEAD'], 60_000, QUIET_SSH())).code === 0;
+  return (await readProblem(remote, cwd)) === null;
+}
+
+/** null = lesbar, sonst die Begründung von Git (ohne Zugangsdaten aus der Adresse). */
+export async function readProblem(remote: string, cwd = process.cwd()): Promise<string | null> {
+  const res = await git(cwd, ['ls-remote', '--', remote, 'HEAD'], 60_000, QUIET_SSH());
+  if (res.code === 0) return null;
+  const lines = res.stderr.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  return (lines.findLast((l) => l.startsWith('fatal:')) ?? lines.at(-1) ?? 'unbekannter Fehler').replace(/\/\/[^@/\s]*@/g, '//').slice(0, 200);
 }
 
 async function canPush(cwd: string): Promise<boolean> {
@@ -42,7 +56,7 @@ async function canPush(cwd: string): Promise<boolean> {
 
 async function useDevdeckToken(cwd: string, workspaceId: string, repoUrl: string): Promise<void> {
   await removeDevdeckToken(cwd);
-  for (const [key, value] of credentialConfig(workspaceId)) {
+  for (const [key, value] of credentialConfig(workspaceId, repoUrl)) {
     const res = await git(cwd, ['config', '--local', '--add', key, value]);
     if (res.code !== 0) throw new AppError('INTERNAL', `Git-Zugang ließ sich nicht einrichten: ${res.stderr.trim().slice(0, 200)}`);
   }
@@ -50,7 +64,7 @@ async function useDevdeckToken(cwd: string, workspaceId: string, repoUrl: string
 }
 
 async function removeDevdeckToken(cwd: string): Promise<void> {
-  if (await usesDevdeckToken(cwd)) await git(cwd, ['config', '--local', '--remove-section', SECTION]);
+  for (const section of await devdeckSections(cwd)) await git(cwd, ['config', '--local', '--remove-section', section]);
 }
 
 /**
@@ -60,10 +74,10 @@ async function removeDevdeckToken(cwd: string): Promise<void> {
 export async function ensureGitAccess(cwd: string, workspaceId: string, repoUrl: string | null, needPush = false): Promise<'own' | 'devdeck' | 'none' | null> {
   const origin = await git(cwd, ['remote', 'get-url', 'origin']);
   if (origin.code !== 0) return null;
-  const configured = await usesDevdeckToken(cwd);
+  const configured = (await devdeckSections(cwd)).length > 0;
   if (repoUrl && configured) {
-    // Helfer erneuern, falls sich Agent-Ordner oder Workspace geändert haben
-    if (!(await git(cwd, ['config', '--local', '--get-all', `${SECTION}.helper`])).stdout.includes(credentialHelper(workspaceId))) await useDevdeckToken(cwd, workspaceId, repoUrl);
+    // Helfer erneuern, falls sich Agent-Ordner, Workspace oder Anbieter geändert haben
+    if (!(await git(cwd, ['config', '--local', '--get-all', `${sectionFor(repoUrl)}.helper`])).stdout.includes(credentialHelper(workspaceId))) await useDevdeckToken(cwd, workspaceId, repoUrl);
     return 'devdeck';
   }
   if (configured) await removeDevdeckToken(cwd);
@@ -75,11 +89,12 @@ export async function ensureGitAccess(cwd: string, workspaceId: string, repoUrl:
   return 'devdeck';
 }
 
-const REPO = /(?:github\.com[/:])([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i;
-
 /** Zeigen zwei Adressen auf dasselbe Repository (https/ssh egal)? */
 export function sameRepo(a: string, b: string): boolean {
-  const norm = (u: string): string => (REPO.exec(u.trim())?.[1] ?? u.trim().replace(/\\/g, '/').replace(/\/+$/, '').replace(/\.git$/, '')).toLowerCase();
+  const norm = (u: string): string => {
+    const ref = parseGitRepo(u);
+    return (ref ? `${ref.provider}:${ref.repo}` : u.trim().replace(/\\/g, '/').replace(/\/+$/, '').replace(/\.git$/, '')).toLowerCase();
+  };
   return norm(a) === norm(b);
 }
 

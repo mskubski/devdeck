@@ -11,8 +11,10 @@ const MODES = {
   none: { label: 'keine Secrets', hint: 'Die Maschine bekommt nur den Code.' },
 };
 const ENVS = { development: 'Entwicklung (development)', staging: 'Test (staging)', production: 'Produktion (production)' };
+const PROVIDER = { github: 'GitHub', gitlab: 'GitLab' };
 const GIT = { own: 'eigene Zugangsdaten der Maschine', devdeck: 'Token aus DevDeck (auf Abruf)', none: 'keine Zugangsdaten' };
 const LIVE = ['queued', 'running'];
+const setupFailed = (w) => w.setup?.status === 'failed' || w.setup?.status === 'expired';
 
 const mayRelease = (p, environment) => (environment === 'development' ? roleAtLeast(p.role, 'maintainer') : p.role === 'owner' || state.user.system_role === 'admin');
 const root = (m) => (m.workspace_root ?? '').replace(/[\\/]+$/, '');
@@ -23,6 +25,9 @@ function settingsDialog(m, p, w, onSubmit) {
   const release = mayRelease(p, 'development');
   const mode = w ? (w.secret_mode ?? 'env') : release ? 'env_credentials' : 'none';
   const environment = w?.secret_environment ?? 'development';
+  const provider = PROVIDER[p.git_provider] ?? 'Git';
+  // Scheiterte das Herunterladen am Zugang, ist das Token die naheliegende Lösung
+  const gitOn = w && !setupFailed(w) ? w.git_access : p.has_git_token && release;
   const envOption = (e) => `<option value="${e}" ${e === environment ? 'selected' : ''} ${mayRelease(p, e) ? '' : 'disabled'}>${ENVS[e]} – ${p.secret_counts[e]} Secret(s)</option>`;
   return new Promise((resolve) => {
     openModal(`
@@ -38,8 +43,8 @@ function settingsDialog(m, p, w, onSubmit) {
         <p class="text-sm muted" id="mode-hint"></p>
         <label id="env-field">Umgebung <select name="secret_environment">${Object.keys(ENVS).map(envOption).join('')}</select></label>
         <div class="alert warn" id="prod-warn" hidden>${icon('shield-alert', { size: 16 })}<span>Damit kann diese Maschine echte Uploads und Deploys ausführen. Wer den Rechner benutzt, kommt an die Live-Zugangsdaten.</span></div>
-        <label class="toggle" title="Reichen die eigenen Zugangsdaten der Maschine nicht, holt Git das Token bei jedem Zugriff frisch aus DevDeck."><input type="checkbox" role="switch" name="git_access" ${(w ? w.git_access : p.has_git_token && release) ? 'checked' : ''} ${p.has_git_token && release ? '' : 'disabled'}><span class="track"></span>GitHub-Token aus DevDeck nutzen, falls die Maschine keinen eigenen Zugang hat</label>
-        <p class="text-sm muted">${p.has_git_token ? 'Das Token wird nicht auf der Maschine gespeichert. Es kann dort alles, was du ihm bei GitHub erlaubt hast.' : 'Dieses Projekt hat keinen GitHub-Konnektor. Die Maschine braucht für private Repositories eigene Zugangsdaten oder du legst den Konnektor im Projekt unter „Integrationen“ an.'}</p>
+        <label class="toggle" title="Reichen die eigenen Zugangsdaten der Maschine nicht, holt Git das Token bei jedem Zugriff frisch aus DevDeck."><input type="checkbox" role="switch" name="git_access" ${gitOn ? 'checked' : ''} ${p.has_git_token && release ? '' : 'disabled'}><span class="track"></span>${provider}-Token aus DevDeck nutzen, falls die Maschine keinen eigenen Zugang hat</label>
+        <p class="text-sm muted">${p.has_git_token ? 'Das Token wird nicht auf der Maschine gespeichert. Es kann dort alles, was du ihm beim Anbieter erlaubt hast.' : p.git_provider ? `Für dieses Repository gibt es noch keinen ${provider}-Konnektor. Ist es privat, melde dich auf der Maschine selbst bei ${provider} an oder <a class="link" href="#/projects/${esc(p.id)}?tab=connectors">lege den Konnektor an</a>.` : 'Ein Token aus DevDeck gibt es nur für Repositories bei GitHub und GitLab (gitlab.com). Sonst braucht die Maschine eigene Zugangsdaten.'}</p>
         <label id="pw-field" hidden>Dein DevDeck-Passwort zur Freigabe <input type="password" name="password" autocomplete="current-password" maxlength="512" /></label>
         <p class="error" id="modal-error"></p>
         <div class="modal-actions">
@@ -79,7 +84,7 @@ function settingsDialog(m, p, w, onSubmit) {
 function workspaceHtml(p, w) {
   const s = w.secrets_state;
   const running = LIVE.includes(w.setup?.status);
-  const failed = w.setup?.status === 'failed' || w.setup?.status === 'expired';
+  const failed = setupFailed(w);
   const manage = roleAtLeast(p.role, 'maintainer');
   const mode = w.secret_mode ? `${MODES[w.secret_mode]?.label ?? w.secret_mode}${w.secret_mode === 'none' ? '' : ` · ${w.secret_environment}`}` : 'noch nicht festgelegt';
   const button = (action, name, title, extra = '') => `<button class="btn ghost sm" data-act="${action}" data-ws="${esc(w.id)}" title="${esc(title)}" aria-label="${esc(title)}" ${extra}>${icon(name, { size: 14 })}</button>`;
@@ -87,14 +92,14 @@ function workspaceHtml(p, w) {
     <div class="mp-ws">
       <div class="mp-info">
         <div><span class="mono text-sm">${esc(w.local_path)}</span> ${running ? badge(w.setup.status === 'queued' ? 'wartet auf die Maschine' : 'wird geladen …', 'pending') : failed ? badge('Einrichtung fehlgeschlagen', 'bad') : badge(w.status, w.status)}</div>
-        <div class="text-sm muted">Secrets: ${esc(mode)}${s?.files?.length ? ` (${s.files.map(esc).join(', ')}, ${esc(timeAgo(s.at))})` : ''}${s?.git ? ` · GitHub: ${esc(GIT[s.git] ?? s.git)}` : ''}</div>
+        <div class="text-sm muted">Secrets: ${esc(mode)}${s?.files?.length ? ` (${s.files.map(esc).join(', ')}, ${esc(timeAgo(s.at))})` : ''}${s?.git ? ` · Git: ${esc(GIT[s.git] ?? s.git)}` : ''}</div>
         ${failed ? `<div class="text-sm error">${esc(w.setup.error === 'expired' ? 'Die Maschine hat den Auftrag nicht abgeholt.' : w.setup.error || '')}</div>` : ''}
         ${(s?.conflicts ?? []).map((c) => `<div class="text-sm mp-warn">${icon('info', { size: 14 })} <span class="mono">${esc(c.file)}</span>: ${esc(c.reason)}</div>`).join('')}
       </div>
       <div class="actions">
         ${roleAtLeast(p.role, 'developer') && !running ? button('setup', failed ? 'refresh' : 'download', failed ? 'Einrichtung erneut versuchen' : 'Einrichtung erneut ausführen (neuen Stand holen, Abhängigkeiten, Secrets)') : ''}
         ${manage && w.secret_mode && w.secret_mode !== 'none' && w.secret_mode !== 'on_demand' ? button('secrets', 'key', 'Secrets jetzt neu schreiben') : ''}
-        ${manage ? button('settings', 'edit', 'Secrets und GitHub-Zugang einstellen') : ''}
+        ${manage ? button('settings', 'edit', 'Secrets und Git-Zugang einstellen') : ''}
         ${manage ? button('remove', 'trash', 'Von dieser Maschine entfernen') : ''}
       </div>
     </div>`;
@@ -181,7 +186,7 @@ export async function projectsTab(el, m) {
         } else if (btn.dataset.act === 'settings') {
           const done = await settingsDialog(m, p, w, async (data) => {
             const res = await put(`/api/workspaces/${w.id}/secret-settings`, data);
-            toast(res.waiting ? 'Gespeichert – gilt auf der Maschine, sobald sie online ist' : 'Gespeichert – die Maschine übernimmt es gerade', 'success');
+            toast(res.setup_retry && !res.waiting ? 'Gespeichert – die Maschine versucht das Herunterladen noch einmal' : res.waiting ? 'Gespeichert – gilt auf der Maschine, sobald sie online ist' : 'Gespeichert – die Maschine übernimmt es gerade', 'success');
           });
           if (!done) return;
           refreshLater(el, reload, 5000);

@@ -1,10 +1,11 @@
 import { githubConnector } from './github.js';
+import { gitlabConnector } from './gitlab.js';
 import { supabaseConnector } from './supabase.js';
 import { vercelConnector } from './vercel.js';
 import type { Connector } from './types.js';
 
-/** Registry. Weitere Dienste (GitLab, Brevo, …) kommen hier als weiterer Eintrag dazu. */
-const CONNECTORS: Connector[] = [githubConnector, vercelConnector, supabaseConnector];
+/** Registry. Weitere Dienste (Brevo, …) kommen hier als weiterer Eintrag dazu. */
+const CONNECTORS: Connector[] = [githubConnector, gitlabConnector, vercelConnector, supabaseConnector];
 
 export function listConnectors(): Connector[] {
   return CONNECTORS;

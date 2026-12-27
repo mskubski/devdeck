@@ -212,7 +212,7 @@ describe('Projekt auf eine Maschine laden (Agent + Server)', () => {
     const dir = path.join(root, 'cred');
     fs.mkdirSync(dir);
     run(dir, 'init');
-    for (const [key, value] of credentialConfig(id)) run(dir, 'config', '--add', key, value.replace(credentialHelper(id), credentialHelper(id, DIST)));
+    for (const [key, value] of credentialConfig(id, 'https://github.com/acme/app.git')) run(dir, 'config', '--add', key, value.replace(credentialHelper(id), credentialHelper(id, DIST)));
     // asynchron, denn der Testserver läuft in diesem Prozess
     const fill = async (repo: string): Promise<string> => {
       return new Promise((resolve) => {
@@ -246,6 +246,11 @@ describe('Projekt auf eine Maschine laden (Agent + Server)', () => {
     expect(await ensureGitAccess(dir, 'ws1', 'https://github.com/acme/app.git')).toBe('devdeck');
     expect(run(dir, 'remote', 'get-url', 'origin').trim()).toBe('https://github.com/acme/app.git');
     expect(run(dir, 'config', '--local', '--list')).toContain('git-credential --workspace');
+    // Umzug zu GitLab: nur noch der neue Anbieter ist eingetragen
+    expect(await ensureGitAccess(dir, 'ws1', 'https://gitlab.com/acme/sub/app.git')).toBe('devdeck');
+    expect(run(dir, 'remote', 'get-url', 'origin').trim()).toBe('https://gitlab.com/acme/sub/app.git');
+    expect(run(dir, 'config', '--local', '--list')).toContain('credential.https://gitlab.com.helper');
+    expect(run(dir, 'config', '--local', '--list')).not.toContain('credential.https://github.com');
     run(dir, 'remote', 'set-url', 'origin', bare);
     expect(await ensureGitAccess(dir, 'ws1', null)).toBe('own');
     expect(run(dir, 'config', '--local', '--list')).not.toContain('git-credential');
@@ -254,5 +259,7 @@ describe('Projekt auf eine Maschine laden (Agent + Server)', () => {
   it('erkennt dasselbe Repository über https und ssh', () => {
     expect(sameRepo('git@github.com:Acme/App.git', 'https://github.com/acme/app')).toBe(true);
     expect(sameRepo('https://github.com/acme/app', 'https://github.com/acme/app2')).toBe(false);
+    expect(sameRepo('git@gitlab.com:a.b/c/app.git', 'https://gitlab.com/a.b/c/app.git')).toBe(true);
+    expect(sameRepo('https://gitlab.com/acme/app.git', 'https://github.com/acme/app.git')).toBe(false);
   });
 });

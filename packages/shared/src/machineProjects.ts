@@ -1,3 +1,4 @@
+import type { GitProvider } from './gitHosts.js';
 import type { Environment, ProjectRole } from './roles.js';
 import type { WorkspaceStatus } from './types.js';
 
@@ -56,8 +57,9 @@ export interface MachineProjectDto {
   role: ProjectRole;
   repo_remote: string | null;
   default_branch: string | null;
-  /** Hat das Projekt einen GitHub-Konnektor für sein Repository? */
+  /** Hat das Projekt einen GitHub-/GitLab-Konnektor für sein Repository? */
   has_git_token: boolean;
+  git_provider: GitProvider | null;
   secret_counts: Record<Environment, number>;
   /** Hat der Besitzer der Maschine Zugriff auf das Projekt? */
   owner_has_access: boolean;

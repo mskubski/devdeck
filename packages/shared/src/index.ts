@@ -8,3 +8,4 @@ export * from './backup.js';
 export * from './monitoring.js';
 export * from './machineProjects.js';
 export * from './spawnTool.js';
+export * from './gitHosts.js';

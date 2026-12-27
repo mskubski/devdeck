@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import {
-  AppError, ENVIRONMENTS, agentSupportsAction, isEnvironment, isSecretMode, projectRoleAtLeast,
+  AppError, ENVIRONMENTS, GIT_PROVIDERS, agentSupportsAction, gitRepoUrl, parseGitRepo, compareVersions, isEnvironment, isSecretMode, projectRoleAtLeast,
   type Environment, type MachineProjectDto, type MachineWorkspaceDto, type ProjectRole, type SecretDeliveryState, type SecretMode,
 } from '@devdeck/shared';
 import type { AppContext } from '../context.js';
@@ -68,6 +68,13 @@ export function machineProjectRoutes(ctx: AppContext): Router {
     }
   }
 
+  /** GitLab-Token kennt erst Agent 0.24.1. */
+  function assertGitSupported(m: MachineRow, projectId: string, gitAccess: boolean): void {
+    if (gitAccess && gitConnector(db, projectId)?.provider === 'gitlab' && compareVersions(m.agent_version ?? '0.0.0', '0.24.1') < 0) {
+      throw new AppError('VALIDATION', `Für das GitLab-Token braucht „${m.name}“ den Agent 0.24.1 (jetzt ${m.agent_version ?? 'unbekannt'}). Bitte zuerst den Agent aktualisieren.`);
+    }
+  }
+
   function loadWorkspace(req: Request): { ws: WorkspaceRow; role: ProjectRole } {
     const ws = db.get<WorkspaceRow>('SELECT * FROM workspaces WHERE id = ? AND project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL)', param(req, 'id')!);
     if (!ws) throw new AppError('NOT_FOUND', 'Workspace nicht gefunden');
@@ -77,13 +84,13 @@ export function machineProjectRoutes(ctx: AppContext): Router {
   }
 
   /**
-   * Freigabe prüfen. Entwicklungs-Secrets und das GitHub-Token: ab Maintainer. staging/production: Owner oder Admin mit eigenem Passwort.
+   * Freigabe prüfen. Entwicklungs-Secrets und das Git-Token: ab Maintainer. staging/production: Owner oder Admin mit eigenem Passwort.
    * false = Antwort ist schon gesendet (zu viele Fehlversuche).
    */
   function authorize(req: Request, res: Response, role: ProjectRole, next: SecretSettings, before: SecretSettings | null): boolean {
     const releases = next.mode !== 'none';
     if ((releases || next.gitAccess) && !projectRoleAtLeast(role, 'maintainer')) {
-      throw new AppError('FORBIDDEN', 'Secrets und GitHub-Zugriff für eine Maschine dürfen nur Maintainer, Owner oder Admins freigeben');
+      throw new AppError('FORBIDDEN', 'Secrets und Git-Zugriff für eine Maschine dürfen nur Maintainer, Owner oder Admins freigeben');
     }
     if (!releases || next.environment === 'development') return true;
     if (before && before.mode === next.mode && before.environment === next.environment) return true;
@@ -104,8 +111,15 @@ export function machineProjectRoutes(ctx: AppContext): Router {
   function enqueueSetup(machine: MachineRow, ws: { id: string; project_id: string; local_path: string; branch: string | null; repo_remote: string | null; git_access: number }, userId: string): string {
     const project = db.get<{ repo_remote: string | null; default_branch: string | null; claude_hooks: number }>('SELECT repo_remote, default_branch, claude_hooks FROM projects WHERE id = ?', ws.project_id)!;
     const connector = gitConnector(db, ws.project_id);
-    const remote = ws.repo_remote ?? project.repo_remote ?? (connector ? `https://github.com/${connector.repo}.git` : null);
+    const remote = ws.repo_remote ?? project.repo_remote ?? (connector ? gitRepoUrl(connector) : null);
     if (!remote) throw new AppError('VALIDATION', 'Für dieses Projekt ist kein Repository hinterlegt – bitte im Projekt unter „Bearbeiten“ eintragen');
+    assertGitSupported(machine, ws.project_id, ws.git_access === 1);
+    const provider = connector?.provider ?? parseGitRepo(remote)?.provider;
+    // Was DevDeck beitragen könnte, weiß nur der Server; der Agent hängt es an seine Fehlermeldung
+    const gitHint = ws.git_access && connector ? null
+      : connector ? `Oder hier in den Einstellungen des Projekts (Stift) das ${GIT_PROVIDERS[connector.provider].label}-Token aus DevDeck einschalten.`
+      : provider ? `Oder im Projekt unter „Integrationen“ einen ${GIT_PROVIDERS[provider].label}-Konnektor für dieses Repository anlegen und danach hier in den Einstellungen (Stift) das Token einschalten.`
+      : null;
     return enqueueCommand(db, {
       machineId: machine.id,
       action: 'workspace.provision',
@@ -113,7 +127,8 @@ export function machineProjectRoutes(ctx: AppContext): Router {
         workspace_id: ws.id, local_path: ws.local_path, repo_remote: remote, branch: ws.branch ?? project.default_branch, claude_hooks: project.claude_hooks !== 0,
         // vorhandenen Ordner mit laufender Arbeit übernehmen, statt abzubrechen
         adopt: true,
-        ...(ws.git_access && connector ? { git_repo_url: `https://github.com/${connector.repo}.git` } : {}),
+        ...(ws.git_access && connector ? { git_repo_url: gitRepoUrl(connector) } : {}),
+        ...(gitHint ? { git_hint: gitHint } : {}),
       },
       requestedBy: userId,
       ttlSeconds: machine.agent_status === 'online' ? undefined : OFFLINE_TTL_SECONDS,
@@ -151,6 +166,7 @@ export function machineProjectRoutes(ctx: AppContext): Router {
       const data: MachineProjectDto[] = projects.map((p) => ({
         ...p,
         has_git_token: gitConnector(db, p.id) !== null,
+        git_provider: gitConnector(db, p.id)?.provider ?? parseGitRepo(p.repo_remote)?.provider ?? null,
         secret_counts: Object.fromEntries(ENVIRONMENTS.map((e) => [e, counts.find((c) => c.project_id === p.id && c.environment === e)?.n ?? 0])) as Record<Environment, number>,
         owner_has_access: ownerRole(db, machine.owner_user_id, p.id) !== null,
         workspaces: workspaces.filter((w) => w.project_id === p.id).map(toWorkspace),
@@ -242,13 +258,18 @@ export function machineProjectRoutes(ctx: AppContext): Router {
       assertSupported(machine);
       const settings = readSettings(req.body);
       const before = ws.secret_mode === null ? null : { mode: ws.secret_mode, environment: ws.secret_environment, gitAccess: ws.git_access === 1 };
+      assertGitSupported(machine, ws.project_id, settings.gitAccess);
       if (!authorize(req, res, role, settings, before)) return;
       db.run('UPDATE workspaces SET secret_mode = ?, secret_environment = ?, git_access = ?, updated_at = ? WHERE id = ?',
         settings.mode, settings.environment, settings.gitAccess ? 1 : 0, new Date().toISOString(), ws.id);
       log(req, 'workspace.secrets.settings', 'success', ws, { mode: settings.mode, environment: settings.environment, git_access: settings.gitAccess, before });
       const next: SecretWorkspace = { ...ws, secret_mode: settings.mode, secret_environment: settings.environment, git_access: settings.gitAccess ? 1 : 0 };
-      const commandId = machine.agent_status === 'online' ? enqueueSecretRefresh(ctx, next, req.user!.id) : null;
-      res.json({ data: { command_id: commandId, waiting: commandId === null } });
+      // Noch nicht heruntergeladen: gleich noch einmal versuchen, denn oft behebt genau diese Einstellung den Fehler
+      const setup = toWorkspace(ws).setup?.status;
+      const retry = setup === 'failed' || setup === 'expired';
+      const commandId = retry ? enqueueSetup(machine, { ...ws, git_access: next.git_access }, req.user!.id)
+        : machine.agent_status === 'online' ? enqueueSecretRefresh(ctx, next, req.user!.id) : null;
+      res.json({ data: { command_id: commandId, waiting: machine.agent_status !== 'online', setup_retry: retry } });
     }),
   );
 
