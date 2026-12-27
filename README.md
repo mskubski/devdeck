@@ -74,7 +74,7 @@ syncing source code through a file-sync service or a proprietary mechanism.
 - Audit log for security-relevant actions; login/enroll rate limiting, SSRF-hardened monitors, allowlisted manifest commands, updates with `npm ci --ignore-scripts` and a sanitized environment (optional signed-commit check)
 
 See [IMPLEMENTATION_STATUS.md](docs/IMPLEMENTATION_STATUS.md) for what is implemented and what is
-still planned (further service connectors: GitLab, Brevo, IONOS).
+still planned (further service connectors: Brevo, IONOS).
 
 ## Requirements
 
@@ -189,7 +189,7 @@ On a machine's **Projects** tab (agent ≥ 0.24.0) you switch on the projects to
 
 - **Secrets** per machine and project: `.env`, `credentials.md`, both, on demand (`devdeck env run -- <cmd>`) or none. Maintainers approve *development*; *staging* and *production* need a project owner or admin plus their password. The server enforces this, not the agent. Changed secrets are delivered automatically, revoked ones are removed.
 - **Files** are readable only by the machine's user and excluded from git before they are written. Files you created or edited are never overwritten without confirmation, tracked files never.
-- **GitHub**: the machine's own credentials are used first. Otherwise git requests the project's GitHub connector token from DevDeck for each access, if you allowed it; it is limited to the project's repository and not stored on the machine.
+- **GitHub and GitLab** (gitlab.com): the machine's own credentials are used first. Otherwise git requests the project's connector token from DevDeck for each access, if you allowed it; it is limited to the project's repository and not stored on the machine.
 - **Limits**: whoever uses the machine can read the secrets approved for it, and a machine that is switched off cannot delete anything. If one is lost, revoke it and rotate the credentials. Without HTTPS, secrets cross your network unencrypted.
 
 ### Installing patches

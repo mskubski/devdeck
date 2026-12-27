@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
-import { AppError, agentSupportsAction, type WorkspaceDto } from '@devdeck/shared';
+import { AppError, gitRepoUrl, agentSupportsAction, type WorkspaceDto } from '@devdeck/shared';
 import {
   asyncHandler,
   optionalString,
@@ -579,7 +579,7 @@ export function workspaceRoutes(ctx: AppContext): Router {
       );
       const gitAccess = db.get<{ git_access: number }>('SELECT git_access FROM workspaces WHERE id = ?', ws.id)?.git_access;
       const connector = gitAccess ? gitConnector(db, ws.project_id) : null;
-      const gitUrl = connector ? `https://github.com/${connector.repo}.git` : null;
+      const gitUrl = connector ? gitRepoUrl(connector) : null;
       const commandId = enqueueForWorkspace(
         ws,
         'workspace.provision',

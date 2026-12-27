@@ -51,7 +51,7 @@ describe('Phase J: Konnektoren (GitHub)', () => {
 
   it('listet Typen, legt Konnektor an und prüft ihn mit Vault-Credential', async () => {
     const types = await srv.request('GET', '/api/connector-types', { cookie });
-    expect(types.body.data.map((t: { type: string }) => t.type)).toEqual(['github', 'vercel', 'supabase']);
+    expect(types.body.data.map((t: { type: string }) => t.type)).toEqual(['github', 'gitlab', 'vercel', 'supabase']);
 
     const created = await create({ type: 'github', name: 'Repo', secret_id: secretId, config: { repo: 'acme/app' } });
     expect(created.status).toBe(201);
@@ -102,5 +102,22 @@ describe('Phase J: Konnektoren (GitHub)', () => {
     expect(res.body.error?.code).toBe('SECRET_UNAVAILABLE');
     expect((await srv.request('DELETE', `/api/projects/${projectId}/connectors/${c.id}`, { cookie })).status).toBe(200);
     expect((await srv.request('GET', `/api/projects/${projectId}/connectors`, { cookie })).body.data).toHaveLength(0);
+  });
+
+  it('GitLab: prüft Lesen und Pushen per Git und meldet fehlende Rechte', async () => {
+    const id = (await create({ type: 'gitlab', name: 'GitLab', secret_id: secretId, config: { repo: 'gruppe/unter/app' } })).body.data.id;
+    const check = async (status: (url: string) => number) => {
+      srv.ctx.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        calls.push({ url: String(input), auth: new Headers(init?.headers).get('Authorization') });
+        return new Response('', { status: status(String(input)) });
+      }) as typeof fetch;
+      return (await srv.request('POST', `/api/projects/${projectId}/connectors/${id}/check`, { cookie, body: {} })).body.data;
+    };
+    expect(await check(() => 200)).toMatchObject({ ok: true, message: expect.stringContaining('lesen und pushen') });
+    expect(calls[0]).toEqual({ url: 'https://gitlab.com/gruppe/unter/app.git/info/refs?service=git-upload-pack', auth: `Basic ${Buffer.from('oauth2:ghp_supersecret').toString('base64')}` });
+    expect((await check((u) => (u.includes('receive') ? 403 : 200))).message).toContain('nur lesen');
+    expect(await check(() => 401)).toMatchObject({ ok: false });
+    expect(await check(() => 404)).toMatchObject({ ok: false });
+    expect((await create({ type: 'gitlab', name: 'X', secret_id: secretId, config: { repo: '../x' } })).status).toBe(400);
   });
 });

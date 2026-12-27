@@ -18,7 +18,7 @@ Stand: 2026-12-24. Aktualisiert nach jeder Phase (Code → Tests → Typecheck �
 | I | Backups, Restore, Retention | ✅ System-Backup, Verify, Retention, Scheduler, Terminal-Restore; Projekt-Backups (Tab „Backups“/„Backup-Log“, Agent 0.16.0, UI-Restore nur mit Texteingabe) |
 | K | Betrieb: Monitoring (Ampel je Projekt, Agent 0.18.0), Backup-Replikation auf eine zweite Maschine (Agent 0.17.0), Remote-Desktop im Browser (VNC/noVNC, Agent 0.19.0), Patch-Installation, Projekt löschen, Workspace-Push und Zusammenführen (Agent 0.19.2) | ✅ abgeschlossen (Details: CHANGELOG.md) |
 | L | Alarme und Server-Wächter, Server-Update mit Probestart, Claude-Live-Status (Agent 0.22.0), Agent-Installer für Windows/macOS (Agent 0.23.0), Tests auf Windows und im Browser, Projekte und Secrets je Maschine (Agent 0.24.0) | ✅ abgeschlossen (Details: CHANGELOG.md) |
-| J | Service-Integrationen (Konnektoren) | ⏳ Interface + GitHub, Vercel, Supabase fertig; Apple/Google Play über den Tab „Apps“; GitLab, Brevo, IONOS offen |
+| J | Service-Integrationen (Konnektoren) | ⏳ Interface + GitHub, GitLab, Vercel, Supabase fertig; Apple/Google Play über den Tab „Apps“; GitLab, Brevo, IONOS offen |
 
 ## Review & Vervollständigung – 2026-10-08
 

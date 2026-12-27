@@ -22,6 +22,11 @@ components:
     name: GitHub (API, CI, Auto-Merge)
     provider: GitHub
     description: Pull Requests, CI-Prüfung (build-and-test, npm audit) und Auto-Merge nach main; Quelle für Server- und Agent-Updates. Maschinen holen und pushen Projekte dort mit eigenen Zugangsdaten oder dem Token des Projekt-Konnektors, das Git je Zugriff vom Server erhält. GitHub Actions baut die Installationspakete des Agents (Setup.exe, .pkg) und veröffentlicht sie unter Releases.
+  - id: gitlab
+    kind: service
+    name: GitLab (gitlab.com)
+    provider: GitLab
+    description: Optionaler Konnektor je Projekt; Maschinen holen und pushen damit Repositories, das Token kommt je Zugriff vom Server.
   - id: telegram
     kind: service
     name: Telegram (Alarme)
@@ -46,6 +51,9 @@ links:
   - from: dev:debian01
     to: anthropic
     label: Coding-Sessions
+  - from: debian01
+    to: gitlab
+    label: Token-Prüfung
   - from: debian01
     to: telegram
     label: Alarme

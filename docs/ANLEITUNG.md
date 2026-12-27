@@ -161,7 +161,8 @@ Maschinen → Maschine anklicken → Tab **Projekte** (Agent ab 0.24.0). Schalte
 
 1. **Ordner und Branch.** Vorgeschlagen wird ein Ordner unterhalb des Workspace-Roots. Liegt das Projekt dort schon, wird es übernommen; eigene Änderungen bleiben.
 2. **Secrets:** `.env` und `credentials.md` (Vorgabe), nur eine davon, nur auf Abruf oder keine. Dazu die Umgebung. *Staging* und *production* geben nur Owner oder Admins mit ihrem Passwort frei.
-3. **GitHub-Zugang:** Die Maschine nutzt zuerst ihre eigenen Zugangsdaten. Reichen sie nicht, holt Git das Token des GitHub-Konnektors bei jedem Zugriff aus DevDeck (abschaltbar, nie auf der Platte gespeichert).
+3. **Git-Zugang (GitHub, gitlab.com):** Die Maschine nutzt zuerst ihre eigenen Zugangsdaten. Reichen sie nicht, holt Git das Token des Konnektors (Projekt → Integrationen) bei jedem Zugriff aus DevDeck (abschaltbar, nie auf der Platte gespeichert). GitLab braucht ein Token mit `write_repository` und Agent 0.24.1.
+   Eigene Anmeldung einrichten: auf der Maschine einmal `git ls-remote <Adresse>` im Terminal ausführen und anmelden.
 
 Danach lädt die Maschine das Projekt herunter und installiert die Abhängigkeiten. Ist sie offline, passiert das, sobald sie sich innerhalb von 7 Tagen wieder meldet.
 
@@ -388,7 +389,7 @@ Hinweise:
   „Claude Code (automatisch)“) und auf der Projektübersicht. Abschalten: `DEVDECK_SCAN_SESSIONS=0`.
   Voraussetzung: Der Workspace ist für diese Maschine registriert.
 - **Wissen:** Im Projekt gibt es die Tabs **Entscheidungen**, **Changelog**, **Known Issues** und **Verlauf**.
-- **Integrationen:** Tab **Integrationen** – GitHub-Konnektor mit Token aus einem Projekt-Secret.
+- **Integrationen:** Tab **Integrationen** – GitHub- oder GitLab-Konnektor mit Token aus einem Projekt-Secret.
   - **Vercel** (nur lesen): Token unter Vercel → Account Settings → Tokens erstellen, als Secret im Projekt ablegen, Konnektor mit Projektname (und bei Team-Projekten dem Team) anlegen.
     Gezeigt werden das letzte Produktions-Deployment, eine neuere Vorschau und die Domains.
   - **Supabase** (nur lesen): persönliches Zugriffstoken unter Supabase → Account → Access Tokens erstellen (nicht der Service-Key), Projekt-Referenz aus der Supabase-URL eintragen.

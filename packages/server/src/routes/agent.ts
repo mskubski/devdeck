@@ -2,6 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { Router, type Request } from 'express';
 import { LIVE_SESSION_REPORTS,
   AGENT_PROTOCOL_VERSION,
+  GIT_PROVIDERS,
+  gitRepoUrl,
   AppError,
   type EnrollRequest,
   type HeartbeatRequest,
@@ -836,7 +838,7 @@ export function agentRoutes(ctx: AppContext): Router {
       const git = gitTokenFor(ctx, ws, machine.owner_user_id);
       const data: SecretsFetchResponse = {
         mode: ws.secret_mode, environment, revision: secretsRevision(ctx, ws, { id: machine.owner_user_id, isAdmin }),
-        ...projected, git: git ? { repo_url: `https://github.com/${git.repo}.git` } : null,
+        ...projected, git: git ? { repo_url: gitRepoUrl(git) } : null,
       };
       res.json({ data });
     }),
@@ -860,11 +862,11 @@ export function agentRoutes(ctx: AppContext): Router {
       const ws = resolveOwnedWorkspace(req);
       const machine = req.machine!;
       const git = gitTokenFor(ctx, ws, machine.owner_user_id);
-      if (!git) throw new AppError('FORBIDDEN', 'Für diesen Workspace ist kein GitHub-Token freigegeben');
+      if (!git) throw new AppError('FORBIDDEN', 'Für diesen Workspace ist kein Git-Token freigegeben');
       const wantedPath = String(req.body?.path ?? '').replace(/^\/+/, '').toLowerCase();
       const repo = git.repo.toLowerCase();
       const matches = [repo, `${repo}.git`].some((r) => wantedPath === r || wantedPath.startsWith(`${r}/`));
-      if (req.body?.protocol !== 'https' || String(req.body?.host).toLowerCase() !== 'github.com' || !matches) {
+      if (req.body?.protocol !== 'https' || String(req.body?.host).toLowerCase() !== GIT_PROVIDERS[git.provider].host || !matches) {
         throw new AppError('FORBIDDEN', 'Das Token gilt nur für das Repository dieses Projekts');
       }
       // Git fragt bei jedem Zugriff: höchstens ein Eintrag je Workspace und 10 Minuten
@@ -872,11 +874,11 @@ export function agentRoutes(ctx: AppContext): Router {
         gitAudit.set(ws.id, Date.now());
         audit(db, {
           actor_type: 'agent', actor_id: machine.id, actor_label: machine.name, action: 'git.credential', project_id: ws.project_id, machine_id: machine.id,
-          target_type: 'workspace', target_id: ws.id, result: 'success', detail: { repo: git.repo },
+          target_type: 'workspace', target_id: ws.id, result: 'success', detail: { provider: git.provider, repo: git.repo },
         });
       }
       res.setHeader('Cache-Control', 'no-store');
-      res.json({ data: { username: 'x-access-token', password: git.token() } });
+      res.json({ data: { username: GIT_PROVIDERS[git.provider].username, password: git.token() } });
     }),
   );
 

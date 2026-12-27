@@ -82,8 +82,8 @@ export function deriveArchitecture(input: DeriveInput): Derived {
     const pending = input.workspaces.some((w) => (w.git?.ahead ?? 0) > 0 || (w.git?.behind ?? 0) > 0);
     const details: ArchDetail[] = [{ label: 'URL', value: url }];
     if (input.project.default_branch) details.push({ label: 'Standard-Branch', value: input.project.default_branch });
-    const conn = input.connectors.find((c) => c.type === 'github');
-    if (conn?.last_check_message) details.push({ label: 'GitHub-Konnektor', value: conn.last_check_message });
+    const conn = input.connectors.find((c) => c.type === provider.toLowerCase());
+    if (conn?.last_check_message) details.push({ label: `${provider}-Konnektor`, value: conn.last_check_message });
     if (git) details.push({ label: 'Abgleich', value: `${git.ahead} lokale Commits nicht gepusht, ${git.behind} neu auf dem Remote` });
     repoKey = 'repo';
     add({
