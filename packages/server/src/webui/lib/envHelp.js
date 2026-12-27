@@ -2,8 +2,8 @@
 export const ENV_HELP_HTML = `
   <ul class="text-sm env-help">
     <li><strong>development</strong> – Entwicklung: Werte zum Arbeiten und Ausprobieren auf deinem Rechner
-      (Test-Datenbank, Sandbox-Schlüssel, Test-Konten). Fehler richten keinen Schaden an. Nur diese Umgebung schreibt DevDeck
-      standardmäßig in die lokale <code>.env</code> des Workspaces.</li>
+      (Test-Datenbank, Sandbox-Schlüssel, Test-Konten). Fehler richten keinen Schaden an. Nur diese Umgebung bekommt eine
+      Maschine, solange nichts anderes freigegeben ist (Maschine → Tab „Projekte“).</li>
     <li><strong>staging</strong> – Probelauf: eine Testumgebung, die dem Live-Betrieb möglichst gleicht (aber mit Testdaten
       und eigenen Testschlüsseln). Hier prüft man Änderungen, bevor sie live gehen.</li>
     <li><strong>production</strong> – Live-Betrieb: die echten Schlüssel und Konten, mit denen die Anwendung wirklich arbeitet

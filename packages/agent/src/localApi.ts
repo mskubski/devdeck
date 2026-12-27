@@ -7,6 +7,7 @@ import { ServerClient } from './client.js';
 import { activeJobLabels, markRestarting } from './jobs.js';
 import { LiveSessions } from './liveSessions.js';
 import { log } from './logger.js';
+import { fetchRunSecrets } from './secretRun.js';
 
 /** Nur was die DevDeck CLI braucht – alles andere (Backups, Befehle, Updates …) läuft ausschließlich über den Server mit dessen Rechteprüfung. */
 export const LOCAL_ACTIONS = ['workspace.sync', 'context.refresh'] as const;
@@ -74,6 +75,12 @@ export function startLocalApi(config: AgentConfig, onStop?: () => void): { serve
       markRestarting();
       setTimeout(onStop, 200);
       return { status: 200, body: { data: { ok: true } } };
+    }
+    // Für `devdeck env run`: Werte nur für diesen Prozessstart. Bewusst keine Agent-Aktion – deren Ergebnis würde der Server speichern.
+    if (pathname === '/secrets/run' && req.method === 'POST') {
+      const { dir } = await readBody(req);
+      if (typeof dir !== 'string') return fail(400, 'VALIDATION', 'dir ist erforderlich');
+      return { status: 200, body: { data: await fetchRunSecrets(client, dir) } };
     }
     const match = /^\/actions\/([a-z_.]+)$/.exec(pathname);
     if (!match || req.method !== 'POST') return fail(404, 'NOT_FOUND', 'Unbekannter lokaler Endpunkt');

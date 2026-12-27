@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { AppError } from '@devdeck/shared';
+import { managedSecretFilesIn } from '../secretFiles.js';
 import { ALWAYS_EXCLUDED, run } from './fsutil.js';
 import { tarProgram } from '../tar.js';
 
@@ -35,7 +36,9 @@ export async function backupDirectory(source: string, dest: string, extraExclude
     throw new AppError('NOT_FOUND', `Ordner nicht gefunden: ${source}`);
   }
   fs.mkdirSync(path.dirname(dest), { recursive: true });
-  const excludes = [...ALWAYS_EXCLUDED, ...extraExclude].flatMap((p) => ['--exclude', p]);
+  // Von DevDeck geschriebene Secret-Dateien liegen im Vault und gehören nicht im Klartext ins Backup
+  const managed = managedSecretFilesIn(source).map((rel) => path.join(path.basename(source), rel).replace(/\\/g, '/'));
+  const excludes = [...ALWAYS_EXCLUDED, ...managed, ...extraExclude].flatMap((p) => ['--exclude', p]);
   await run(tarProgram(), ['-czf', dest, ...excludes, '-C', path.dirname(source), path.basename(source)]);
   return fs.statSync(dest).size;
 }

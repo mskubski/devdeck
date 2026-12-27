@@ -127,6 +127,8 @@ export interface MachineDto {
   agent_can_autostart: boolean;
   /** Agent kann Updates installieren (`patches.install`, ≥ 0.15.0) */
   agent_can_install_patches: boolean;
+  /** Agent kann Projekte samt Secrets selbst einrichten (Tab „Projekte“, ≥ 0.24.0) */
+  agent_can_projects: boolean;
   /** VNC-Zustand der Maschine (Tab „Remote“); null = noch nicht gemeldet */
   remote: MachineRemote | null;
   /** Agent kennt die Remote-Aktionen (≥ 0.19.0) */

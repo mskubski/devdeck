@@ -196,6 +196,15 @@ export async function renderHelp(el) {
         <strong>AES-256-GCM-verschlüsselt</strong> in einer separaten Vault-Datei.</p>
         <p><strong>Wofür sind die Umgebungen (development / staging / production)?</strong></p>
         ${ENV_HELP_HTML}
+        <p><strong>Wie kommen Secrets auf eine Maschine?</strong> Das stellst du je Maschine und Projekt unter <em>Maschinen → Maschine → Projekte</em> ein:
+        <code>.env</code>, <code>credentials.md</code>, beides, nur auf Abruf oder gar nicht.</p>
+        <ul>
+          <li>Entwicklungs-Secrets und den GitHub-Zugang geben Maintainer frei; <em>staging</em> und <em>production</em> nur Owner oder Admins mit ihrem Passwort.</li>
+          <li>Eigene oder von Hand geänderte Dateien überschreibt DevDeck nie von selbst. In Git versionierte Dateien bleiben immer unangetastet, neue Dateien nimmt es vorher von Git aus.</li>
+          <li>Änderst du ein Secret, bekommt die Maschine es innerhalb etwa einer Minute, sobald sie online ist. Entziehst du die Freigabe, löscht sie die unveränderten Dateien wieder.</li>
+          <li>Auf Abruf: <code>devdeck env run -- &lt;Befehl&gt;</code> im Projektordner startet einen Befehl mit den Werten, ohne sie zu speichern.</li>
+          <li>Grenze: Wer die Maschine benutzt, kann die freigegebenen Werte lesen. Bei Verlust des Rechners widerrufen <em>und</em> die Zugangsdaten bei den Anbietern erneuern, denn eine ausgeschaltete Maschine löscht nichts.</li>
+        </ul>
         <p>Zugriff läuft über Capabilities, nicht nur über die Projektrolle:</p>
         <table><thead><tr><th>Capability</th><th>Bedeutung</th></tr></thead><tbody>
           <tr><td><span class="mono">secret.metadata.read</span></td><td>Name/Beschreibung sehen (nie den Wert)</td></tr>
@@ -340,6 +349,12 @@ npm run build</pre>
         DevDeck weist darauf hin), <strong>macOS</strong> LaunchAgent <code>de.devdeck.agent</code> (greift beim nächsten Anmelden). Der Schalter ist nur für Besitzer/Admin bedienbar, die Maschine muss online sein und den Agent ab 0.14.0 haben
         (sonst vorher „Agent updaten“). Ein „?“ hinter „Autostart“ heißt: Der Zustand wurde noch nicht gemeldet.</p>
 
+        <h3>Projekte auf einer Maschine</h3>
+        <p>Im Tab <strong>Projekte</strong> einer Maschine (Agent ab 0.24.0) schaltest du ein, woran dort gearbeitet wird. Die Maschine lädt das Projekt herunter, installiert die Abhängigkeiten und
+        bekommt die freigegebenen Secrets; ist sie offline, sobald sie sich innerhalb von 7 Tagen wieder meldet. Liegt das Projekt schon in dem Ordner, wird es übernommen, ohne deine Änderungen anzufassen.
+        Für GitHub nutzt sie zuerst ihre eigenen Zugangsdaten. Reichen die nicht, holt Git das Token des GitHub-Konnektors bei jedem Zugriff aus DevDeck, falls du das erlaubt hast.
+        Ausschalten entfernt die Verwaltung und die von DevDeck angelegten Secret-Dateien, nie deinen Code.</p>
+
         <h3>Die drei Knöpfe pro Maschine</h3>
         <table><thead><tr><th>Knopf</th><th>Was passiert genau?</th><th>Voraussetzung</th></tr></thead><tbody>
           <tr><td><strong>Agent updaten</strong></td>
@@ -365,7 +380,7 @@ npm run build</pre>
         <ul>
           <li><code>workspace.status</code> / <code>workspace.sync</code> / <code>workspace.provision</code></li>
           <li><code>context.refresh</code> – erzeugt <code>.devdeck/*.md</code> aus der Datenbank</li>
-          <li><code>env.refresh</code> – projiziert <code>.env</code> und Secret Files (0600, nie committed)</li>
+          <li><code>env.refresh</code> – gleicht <code>.env</code>, <code>credentials.md</code> und Secret Files mit der Freigabe ab (nur für den Benutzer lesbar, nie committed)</li>
           <li><code>dependencies.install</code>, <code>editor.open</code>, <code>terminal.open</code>, <code>coding_agent.start</code></li>
         </ul>
         <p><strong>Update „erfolgreich“, aber die Version bleibt alt?</strong> „Agent updaten“ holt den Code (nur Fast-Forward), baut ihn, <em>startet den neuen Code probeweise</em>

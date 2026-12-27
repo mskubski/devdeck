@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { AppError, parseChangelog, parseSecrets, parseTasks } from '@devdeck/shared';
 import { registerAction } from './index.js';
+import { isManagedSecretFile } from '../secretFiles.js';
 import { resolveWorkspacePath } from './workspaceStatus.js';
 
 const CHANGELOG_NAME = /^(changelog|changes|history|release[-_ ]?notes)(\.md|\.markdown|\.txt)?$/i;
@@ -54,7 +55,8 @@ function secretFiles(root: string): string[] {
   const env = listFiles(root, '').filter((n) => /^\.env(\.(local|development|staging|production))?$/.test(n));
   const rank = (n: string): number => (/\.(development|staging|production)$/.test(n) ? 0 : n === '.env.local' ? 1 : 2);
   env.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
-  return [...env, ...findByName(root, CREDENTIALS_NAME)];
+  // Was DevDeck selbst geschrieben hat, nicht wieder einlesen (die Werte kämen sonst in die falsche Umgebung)
+  return [...env, ...findByName(root, CREDENTIALS_NAME)].filter((rel) => !isManagedSecretFile(path.join(root, rel)));
 }
 
 /**

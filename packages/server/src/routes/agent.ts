@@ -5,6 +5,9 @@ import { LIVE_SESSION_REPORTS,
   AppError,
   type EnrollRequest,
   type HeartbeatRequest,
+  type SecretsFetchResponse,
+  writesEnvFile,
+  writesSecretFiles,
 } from '@devdeck/shared';
 import { asyncHandler, clientIp, optionalString, param, requireString } from '../http.js';
 import { Backoff, clip, sendRateLimited } from '../services/rateLimit.js';
@@ -18,6 +21,8 @@ import { VaultService } from '../vault/vault.js';
 import { endRemoteSession } from '../services/remoteRelay.js';
 import { completeCommand, pollCommands, requestWorkspaceStatus } from '../services/provisioning.js';
 import { buildProjectContext } from '../services/contextBuilder.js';
+import { pathContains, pathFor } from '../services/machinePaths.js';
+import { SECRET_WORKSPACE_COLUMNS, gitTokenFor, recordSecretDelivery, secretsRevision, type SecretWorkspace } from '../services/workspaceSecrets.js';
 import { projectSecretsFor, secretVersionsFor } from '../vault/projection.js';
 import { importProjectData, type ImportSecret } from '../services/projectImport.js';
 import { sanitizeFacts } from '../services/architecture/facts.js';
@@ -409,6 +414,11 @@ export function agentRoutes(ctx: AppContext): Router {
         data: resultData,
         error: req.body?.error ?? undefined,
       });
+      if (status === 'done' && outcome.first && cmdRow?.action === 'env.refresh') {
+        // Entfernen ohne Zugriff aufs Projekt: Der Agent kann den neuen Stand nicht selbst melden
+        const p = JSON.parse(cmdRow.payload_json ?? '{}') as { workspace_id?: string; revoke?: boolean; revision?: string };
+        if (p.revoke && p.workspace_id) recordSecretDelivery(db, p.workspace_id, p.revision, resultData);
+      }
       if (status === 'failed' && cmdRow?.action === 'remote.open') {
         try {
           endRemoteSession(ctx, String(JSON.parse(cmdRow.payload_json ?? '{}').session_id ?? ''), 'agent-failed');
@@ -738,25 +748,30 @@ export function agentRoutes(ctx: AppContext): Router {
     }),
   );
 
-  /** Workspace laden + sicherstellen, dass er der anfragenden Maschine gehört. */
-  function resolveOwnedWorkspace(req: Request): { id: string; project_id: string } {
+  /** Workspace laden (per ID oder über den Ordner, in dem gearbeitet wird) + sicherstellen, dass er der anfragenden Maschine gehört. */
+  function resolveOwnedWorkspace(req: Request): SecretWorkspace {
     const machine = req.machine!;
     const workspaceId = typeof req.body?.workspace_id === 'string' ? req.body.workspace_id : null;
-    if (!workspaceId) {
-      throw new AppError('VALIDATION', 'workspace_id ist erforderlich');
+    let ws: SecretWorkspace | undefined;
+    if (workspaceId) {
+      ws = db.get<SecretWorkspace>(`SELECT ${SECRET_WORKSPACE_COLUMNS} FROM workspaces w WHERE w.id = ?`, workspaceId);
+      if (!ws) throw new AppError('NOT_FOUND', 'Workspace nicht gefunden');
+    } else {
+      const dir = req.body?.local_path;
+      if (typeof dir !== 'string' || !pathFor(machine.platform).isAbsolute(dir)) throw new AppError('VALIDATION', 'workspace_id ist erforderlich');
+      ws = db
+        .all<SecretWorkspace>(`SELECT ${SECRET_WORKSPACE_COLUMNS} FROM workspaces w WHERE w.machine_id = ?`, machine.id)
+        .filter((w) => pathContains(machine.platform, w.local_path, dir))
+        .sort((x, y) => y.local_path.length - x.local_path.length)[0];
+      if (!ws) throw new AppError('NOT_FOUND', 'Dieser Ordner gehört zu keinem Projekt, das auf dieser Maschine eingerichtet ist');
     }
-    const ws = db.get<{ id: string; project_id: string; machine_id: string | null }>(
-      'SELECT id, project_id, machine_id FROM workspaces WHERE id = ?',
-      workspaceId,
-    );
-    if (!ws) throw new AppError('NOT_FOUND', 'Workspace nicht gefunden');
     if (ws.machine_id !== machine.id) {
       throw new AppError('FORBIDDEN', 'Workspace gehört zu einer anderen Maschine');
     }
     if (!ownerMayAccessProject(machine.owner_user_id, ws.project_id)) {
       throw new AppError('FORBIDDEN', 'Maschinenbesitzer ist kein Mitglied dieses Projekts');
     }
-    return { id: ws.id, project_id: ws.project_id };
+    return ws;
   }
 
   // context.refresh / Workspace Sync+Provision: .devdeck/-Dateien aus SQLite erzeugen (Phase F).
@@ -793,16 +808,14 @@ export function agentRoutes(ctx: AppContext): Router {
         'SELECT system_role FROM users WHERE id = ?',
         machine.owner_user_id,
       );
-      const environment =
-        optionalString(req.body, 'environment') ?? 'development';
-      const projected = projectSecretsFor(
-        db,
-        ctx.vault,
-        ws.project_id,
-        machine.owner_user_id,
-        owner?.system_role === 'admin',
-        environment,
-      );
+      const isAdmin = owner?.system_role === 'admin';
+      // Umgebung und Umfang bestimmt allein die Freigabe am Workspace, nie die Anfrage der Maschine
+      const environment = ws.secret_environment;
+      const purpose = req.body?.purpose === 'run' ? 'run' : req.body?.purpose === 'files' ? 'files' : 'legacy';
+      if (purpose === 'run' && ws.secret_mode === 'none') throw new AppError('FORBIDDEN', 'Für dieses Projekt sind auf dieser Maschine keine Secrets freigegeben');
+      const wanted = purpose === 'run' || (purpose === 'files' ? writesSecretFiles(ws.secret_mode) : writesEnvFile(ws.secret_mode));
+      const projected = wanted ? projectSecretsFor(db, ctx.vault, ws.project_id, machine.owner_user_id, isAdmin, environment) : { env: {}, files: [] };
+      if (purpose === 'run') projected.files = [];
       audit(db, {
         actor_type: 'agent',
         actor_id: machine.id,
@@ -815,11 +828,55 @@ export function agentRoutes(ctx: AppContext): Router {
         result: 'success',
         detail: {
           environment,
+          purpose,
           env_count: Object.keys(projected.env).length,
           file_count: projected.files.length,
         },
       });
-      res.json({ data: projected });
+      const git = gitTokenFor(ctx, ws, machine.owner_user_id);
+      const data: SecretsFetchResponse = {
+        mode: ws.secret_mode, environment, revision: secretsRevision(ctx, ws, { id: machine.owner_user_id, isAdmin }),
+        ...projected, git: git ? { repo_url: `https://github.com/${git.repo}.git` } : null,
+      };
+      res.json({ data });
+    }),
+  );
+
+  // Der Agent meldet, welche Secret-Dateien jetzt auf der Maschine liegen (nur Namen)
+  router.post(
+    '/secrets/applied',
+    asyncHandler(async (req, res) => {
+      const ws = resolveOwnedWorkspace(req);
+      recordSecretDelivery(db, ws.id, req.body?.revision, req.body?.state);
+      res.json({ data: { ok: true } });
+    }),
+  );
+
+  // Git-Zugangsdaten auf Abruf: nur für das Repository des Projekts und nur, wenn es für diesen Workspace freigegeben ist
+  const gitAudit = new Map<string, number>();
+  router.post(
+    '/git/credential',
+    asyncHandler(async (req, res) => {
+      const ws = resolveOwnedWorkspace(req);
+      const machine = req.machine!;
+      const git = gitTokenFor(ctx, ws, machine.owner_user_id);
+      if (!git) throw new AppError('FORBIDDEN', 'Für diesen Workspace ist kein GitHub-Token freigegeben');
+      const wantedPath = String(req.body?.path ?? '').replace(/^\/+/, '').toLowerCase();
+      const repo = git.repo.toLowerCase();
+      const matches = [repo, `${repo}.git`].some((r) => wantedPath === r || wantedPath.startsWith(`${r}/`));
+      if (req.body?.protocol !== 'https' || String(req.body?.host).toLowerCase() !== 'github.com' || !matches) {
+        throw new AppError('FORBIDDEN', 'Das Token gilt nur für das Repository dieses Projekts');
+      }
+      // Git fragt bei jedem Zugriff: höchstens ein Eintrag je Workspace und 10 Minuten
+      if (Date.now() - (gitAudit.get(ws.id) ?? 0) > 10 * 60_000) {
+        gitAudit.set(ws.id, Date.now());
+        audit(db, {
+          actor_type: 'agent', actor_id: machine.id, actor_label: machine.name, action: 'git.credential', project_id: ws.project_id, machine_id: machine.id,
+          target_type: 'workspace', target_id: ws.id, result: 'success', detail: { repo: git.repo },
+        });
+      }
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ data: { username: 'x-access-token', password: git.token() } });
     }),
   );
 
@@ -882,7 +939,7 @@ export function agentRoutes(ctx: AppContext): Router {
     '/secrets/check',
     asyncHandler(async (req, res) => {
       const ws = resolveOwnedWorkspace(req);
-      const environment = optionalString(req.body, 'environment') ?? 'development';
+      const environment = ws.secret_environment;
       const secrets = secretVersionsFor(db, ws.project_id, environment);
       res.json({ data: { environment, secrets } });
     }),

@@ -215,7 +215,8 @@ function buildSecretsMd(db: Database, projectId: string): string {
     '# Secrets (nur Metadaten)',
     '',
     '> Diese Datei enthält NIEMALS Secret-Werte – nur Namen und Beschreibungen. ' +
-      'Werte werden ausschließlich projiziert (`.env`, Secret Files) und niemals hier abgelegt.',
+      'Werte liegen je nach Einstellung der Maschine in `.env`/`credentials.md` (nie committen) oder kommen nur auf Abruf: ' +
+      '`devdeck env run -- <Befehl>` bzw. `devdeck-agent run -- <Befehl>` startet einen Befehl mit den Werten als Umgebungsvariablen.',
     '',
   ];
   if (secrets.length === 0) {

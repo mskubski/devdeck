@@ -10,6 +10,7 @@ import { machineRoutes } from './machines.js';
 import { machineCommandRoutes } from './machineCommands.js';
 import { remoteRoutes } from './remote.js';
 import { agentRoutes } from './agent.js';
+import { machineProjectRoutes } from './machineProjects.js';
 import { workspaceRoutes } from './workspaces.js';
 import { sessionRoutes } from './sessions.js';
 import { vaultRoutes } from './vault.js';
@@ -33,6 +34,7 @@ export function apiRoutes(ctx: AppContext): Router {
   router.use('/auth', authRoutes(ctx));
   router.use('/users', requireUser(db), userRoutes(ctx));
   router.use('/projects', requireUser(db), projectRoutes(ctx));
+  router.use('/', machineProjectRoutes(ctx));
   router.use('/machines', machineRoutes(ctx));
   router.use('/machines', remoteRoutes(ctx));
   router.use('/machines', machineCommandRoutes(ctx));

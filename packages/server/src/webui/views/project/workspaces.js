@@ -193,7 +193,7 @@ export async function renderWorkspaces(el, project) {
   const rows = workspaces.map((w) => `
     <tr>
       <td><span class="mono text-sm">${esc(w.local_path)}</span></td>
-      <td class="muted text-sm">${esc(w.machine_id ? (machineName.get(w.machine_id) || w.machine_id) : '–')}</td>
+      <td class="muted text-sm">${w.machine_id ? `<a class="link" href="#/machines/${esc(w.machine_id)}?tab=projects" title="Projekte und Secrets auf dieser Maschine verwalten">${esc(machineName.get(w.machine_id) || w.machine_id)}</a>` : '–'}</td>
       <td class="muted text-sm">${esc(currentBranch(w) || '–')}${w.deploy_branch
         ? `<br><span class="text-sm" title="Deploy holt diesen Branch">${icon('rocket', { size: 12 })} Deploy: ${esc(w.deploy_branch)}${currentBranch(w) && currentBranch(w) !== w.deploy_branch ? ' (wechselt beim Deploy)' : ''}</span>`
         : ''}</td>

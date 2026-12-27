@@ -5,7 +5,7 @@ import { agentAction, CliError } from '../client.js';
 import { loadConfig, loadLocalAgent } from '../config.js';
 import type { Ctx } from '../io.js';
 import { resolveProject } from '../project.js';
-import { findProgram, spawnTool } from '../spawnTool.js';
+import { findProgram, spawnTool } from '@devdeck/shared';
 import { finishSession, readActiveSession, startSession } from './knowledge.js';
 
 /** Erlaubte Coding Agents (Spezifikation §18) – feste Allowlist, keine freien Befehle. */

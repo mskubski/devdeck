@@ -28,6 +28,8 @@ export function assertRealInside(root: string, target: string): string {
 export interface SafeWriteOptions {
   /** Dateimodus der NEUEN Datei (bestehende Dateien werden nie per chmod verändert; sie werden ersetzt). */
   mode?: number;
+  /** Läuft für die noch leere neue Datei, bevor der Inhalt hineinkommt (z. B. Zugriffsrechte setzen) */
+  onCreate?: (file: string) => void;
 }
 
 /**
@@ -60,6 +62,7 @@ export function writeFileSafe(root: string, relPath: string, data: string | Buff
   const fd = fs.openSync(tmp, 'wx', options.mode ?? 0o666);
   try {
     try {
+      options.onCreate?.(tmp);
       fs.writeFileSync(fd, data);
     } finally {
       fs.closeSync(fd);
