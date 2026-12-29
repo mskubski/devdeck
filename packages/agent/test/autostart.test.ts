@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { buildLaunchdPlist, buildSystemdUnit, buildWindowsRunValue, getAutostart, setAutostart, type AutostartEnv } from '../src/autostart.js';
+import { buildLaunchdPlist, buildSystemdUnit, buildWindowsRunValue, buildWindowsTaskXml, getAutostart, refreshKeepAlive, setAutostart, type AutostartEnv } from '../src/autostart.js';
 
 describe('Autostart (Agent)', () => {
   let home: string;
@@ -80,6 +80,43 @@ describe('Autostart (Agent)', () => {
     e.run = async (_file, args) => ({ code: args[0] === 'query' ? 0 : 1, stdout: '' });
     await expect(setAutostart(true, e)).rejects.toThrow('Registrierung');
     await expect(setAutostart(false, e)).rejects.toThrow('Registrierung');
+  });
+
+  it('Windows: Mit dem Autostart entsteht und verschwindet die geplante Aufgabe; fehlt sie, sagt es der Zustand', async () => {
+    const e = env('win32', 'C:\\Max & M\\DevDeck');
+    expect(buildWindowsTaskXml('C:\\n\\node.exe', 'C:\\a&b\\index.js', 'C:\\a&b')).toContain('--headless "C:\\n\\node.exe" "C:\\a&amp;b\\index.js" ensure-running');
+    e.root = 'C:\\Max M\\DevDeck';
+    let run = false;
+    let task = false;
+    let allowed = true;
+    let xml = '';
+    e.run = async (file, args) => {
+      const ok = (b: boolean) => ({ code: b ? 0 : 1, stdout: '' });
+      if (file.endsWith('reg.exe')) {
+        if (args[0] === 'query') return ok(run);
+        run = args[0] === 'add';
+        return ok(true);
+      }
+      expect(args[args.indexOf('/tn') + 1]).toMatch(/^DevDeckAgent-[A-Za-z0-9._-]+$/);
+      if (args[0] === '/query') return ok(task);
+      if (args[0] === '/delete') { task = false; return ok(true); }
+      xml = fs.readFileSync(args[args.indexOf('/xml') + 1]!, 'utf16le');
+      task = allowed;
+      return ok(allowed);
+    };
+    await refreshKeepAlive(e); // ohne Autostart keine Aufgabe
+    expect(task).toBe(false);
+    expect(await setAutostart(true, e)).toMatchObject({ enabled: true, detail: null });
+    expect(xml).toContain('C:\\Max M\\DevDeck');
+    task = false; // Installation von vor 0.24.2
+    expect((await getAutostart(e)).detail).toContain('Aufgabe fehlt');
+    await refreshKeepAlive(e);
+    expect(task).toBe(true);
+    await setAutostart(false, e);
+    expect(task).toBe(false);
+    allowed = false; // z. B. Firmenrichtlinie: Der Autostart selbst klappt trotzdem
+    expect(await setAutostart(true, e)).toMatchObject({ enabled: true, detail: expect.stringContaining('Aufgabe fehlt') });
+    await expect(refreshKeepAlive(e)).rejects.toThrow('geplante Aufgabe');
   });
 
   it.runIf(process.platform === 'win32')('Windows: der eingetragene Befehl startet auch aus einem Ordner mit Leerzeichen', async () => {

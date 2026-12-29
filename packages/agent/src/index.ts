@@ -23,7 +23,8 @@ import { startSessionScanner } from './sessionScanner.js';
 import { startLocalApi } from './localApi.js';
 import { log, logFilePath } from './logger.js';
 import { installGracefulShutdown, installProcessGuards } from './processGuards.js';
-import { getAutostart, setAutostart, startInBackground } from './autostart.js';
+import { getAutostart, refreshKeepAlive, setAutostart, startInBackground } from './autostart.js';
+import { clearStopped, ensureRunning, KEEP_ALIVE_ENV, markStopped } from './keepAlive.js';
 import './actions/all.js';
 import { optInFile, readOptIn, writeOptIn } from './remoteCommands.js';
 import { recordRunningHead } from './actions/agentUpdate.js';
@@ -31,7 +32,7 @@ import { cleanupPackageUpdate } from './packageInstall.js';
 import { parseAnswers, runSetup, stopRunningAgent } from './setup.js';
 
 interface CliArgs {
-  command: 'start' | 'enroll' | 'status' | 'autostart' | 'start-background' | 'commands' | 'setup' | 'stop' | 'run' | 'git-credential';
+  command: 'start' | 'enroll' | 'status' | 'autostart' | 'start-background' | 'commands' | 'setup' | 'stop' | 'ensure-running' | 'run' | 'git-credential';
   server?: string;
   token?: string;
   name?: string;
@@ -53,7 +54,7 @@ function parseArgs(argv: string[]): CliArgs {
     args.rest = at === -1 ? rest.splice(0) : rest.splice(at).slice(1);
   }
   if (cmd === 'git-credential') args.operation = rest.at(-1);
-  if (cmd === 'enroll' || cmd === 'status' || cmd === 'start' || cmd === 'autostart' || cmd === 'start-background' || cmd === 'commands' || cmd === 'setup' || cmd === 'stop' || cmd === 'run' || cmd === 'git-credential') args.command = cmd;
+  if (cmd === 'enroll' || cmd === 'status' || cmd === 'start' || cmd === 'autostart' || cmd === 'start-background' || cmd === 'commands' || cmd === 'setup' || cmd === 'stop' || cmd === 'ensure-running' || cmd === 'run' || cmd === 'git-credential') args.command = cmd;
   for (let i = 0; i < rest.length; i += 1) {
     const key = rest[i];
     const value = rest[i + 1];
@@ -132,6 +133,8 @@ async function runEnroll(args: CliArgs): Promise<void> {
 }
 
 async function runStart(args: CliArgs): Promise<void> {
+  const keepAliveStart = process.env[KEEP_ALIVE_ENV] === '1';
+  delete process.env[KEEP_ALIVE_ENV]; // nicht an Befehle und den Nachfolger nach einem Update vererben
   const delay = Number(process.env.DEVDECK_START_DELAY_MS ?? 0);
   if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
   const config = ensureConfig(args);
@@ -160,7 +163,15 @@ async function runStart(args: CliArgs): Promise<void> {
   cleanupPackageUpdate();
   let shutdown: (() => Promise<void>) | null = null;
   const local = startLocalApi(config, () => void shutdown?.());
-  await local.listen();
+  if (!(await local.listen()) && keepAliveStart) {
+    log.warn('Automatischer Neustart abgebrochen: Der lokale Port ist nicht frei, vermutlich läuft schon ein Agent.');
+    process.exit(0);
+  }
+  clearStopped(args.configPath);
+  // Nur für die normale Installation: Die Aufgabe ruft den Agent ohne eigenen Konfigurationspfad auf
+  if (!process.env.DEVDECK_AGENT_CONFIG && args.configPath === defaultConfigPath()) {
+    void refreshKeepAlive().catch((err: Error) => log.warn(`Automatischer Neustart nicht eingerichtet: ${err.message}`));
+  }
   const heartbeat = startHeartbeat(config);
   const worker = startWorker(config);
   const scanner = startSessionScanner(config);
@@ -281,8 +292,20 @@ async function main(): Promise<void> {
     console.log(message);
     return;
   }
+  if (args.command === 'ensure-running') {
+    console.log(await ensureRunning(loadAgentConfig(args.configPath), { configPath: args.configPath }));
+    return;
+  }
   if (args.command === 'stop') {
-    console.log((await stopRunningAgent(loadAgentConfig(args.configPath))) ? 'Agent beendet' : 'Es läuft kein Agent');
+    // Merker zuerst: Sonst könnte die geplante Aufgabe den Agent gleich wieder starten
+    markStopped(args.configPath);
+    const stopped = await stopRunningAgent(loadAgentConfig(args.configPath)).catch((err: unknown) => {
+      clearStopped(args.configPath);
+      throw err;
+    });
+    // Eine gerade wartende Prüfung sieht den Merker binnen einer Sekunde und gibt node.exe frei
+    if (!stopped && process.platform === 'win32') await new Promise((r) => setTimeout(r, 1_500));
+    console.log(stopped ? 'Agent beendet' : 'Es läuft kein Agent');
     return;
   }
   if (args.command === 'commands') {

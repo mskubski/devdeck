@@ -79,6 +79,13 @@ if (windows) {
   contacts = 0;
   spawn('powershell.exe', [value.replace(/^powershell\.exe /, '')], { windowsVerbatimArguments: true, stdio: 'ignore' });
   await until(() => contacts > 0, 'Autostart-Eintrag startet den Agent');
+
+  // Von außen beendet (wie durch ein Node.js-Update): Die geplante Aufgabe muss ihn zurückholen
+  assert(!autostart().includes('geplante Aufgabe fehlt'), 'geplante Aufgabe angelegt');
+  spawnSync('powershell.exe', ['-NoProfile', '-Command', `Get-Process node | Where-Object { $_.Path -eq '${node}' } | Stop-Process -Force`]);
+  contacts = 0;
+  assert((await run(node, [entry, 'ensure-running'])) === 0, 'Prüfung der geplanten Aufgabe');
+  await until(() => contacts > 0, 'beendeter Agent läuft wieder');
 }
 
 assert((await (windows ? run(path.join(root, 'unins000.exe'), ['/VERYSILENT', '/SUPPRESSMSGBOXES']) : run('bash', [path.join(root, 'deinstallieren.command')]))) === 0, 'Deinstallation');
