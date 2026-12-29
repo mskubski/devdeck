@@ -457,6 +457,7 @@ export async function renderMachineDetail(el, idAndQuery, setBreadcrumb) {
       <div><span class="muted text-sm">Seriennummer</span><div>${esc(inv?.device?.serial || '–')}</div></div>
       <div><span class="muted text-sm">Zuletzt gemeldet</span><div>${m.last_seen_at ? esc(timeAgo(m.last_seen_at)) : 'nie'}</div></div>
     </div>
+    ${m.agent_status === 'offline' ? `<p class="muted">Offline heißt: Der DevDeck Agent auf dieser Maschine meldet sich nicht. Entweder ist sie aus oder ohne Netz, oder der Agent wurde dort beendet. Läuft die Maschine, den Agent neu starten: ${m.platform === 'win32' ? 'ab- und wieder anmelden (bei eingeschaltetem Autostart)' : 'siehe Hilfe → „Nach dem Update offline?“'}.</p>` : ''}
     <div class="tabs" id="machine-tabs">
       ${TABS.filter((t) => !t.adminOnly || state.user.system_role === 'admin').map((t) => `<button class="tab ${t.key === activeKey ? 'active' : ''}" data-tab="${t.key}">${esc(t.label)}</button>`).join('')}
     </div>

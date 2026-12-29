@@ -202,7 +202,7 @@ Project owners and admins get a **Delete** button next to *Edit*: either delete 
 
 ### Agent autostart
 
-The **Autostart** toggle next to every machine (and on its detail page) adds the agent to or removes it from the machine's autostart, without admin rights: Windows per-user Run entry (hidden window), Linux systemd user unit `devdeck-agent.service` (for start without login: `sudo loginctl enable-linger $USER`), macOS LaunchAgent `de.devdeck.agent` (takes effect at next login). The running agent is never stopped or started twice. Needs agent 0.14.0; owner/admin only; audited.
+The **Autostart** toggle next to every machine (and on its detail page) adds the agent to or removes it from the machine's autostart, without admin rights: Windows per-user Run entry (hidden window), Linux systemd user unit `devdeck-agent.service` (for start without login: `sudo loginctl enable-linger $USER`), macOS LaunchAgent `de.devdeck.agent` (takes effect at next login). The running agent is never stopped or started twice. Needs agent 0.14.0; owner/admin only; audited. On Windows (agent ≥ 0.24.2) a per-user scheduled task also checks every 5 minutes that the agent is still running and restarts it if something, such as a Node.js update, killed it; an agent ended with the `stop` command stays off.
 
 ### Deploying a project that runs on a machine
 

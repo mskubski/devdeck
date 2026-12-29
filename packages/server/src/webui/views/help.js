@@ -348,6 +348,8 @@ npm run build</pre>
         <strong>Windows</strong> Run-Eintrag des Benutzers (Start ohne sichtbares Fenster beim Anmelden), <strong>Linux</strong> systemd-Benutzerdienst <code>devdeck-agent.service</code> (soll er auch ohne Anmeldung starten, einmalig <code>sudo loginctl enable-linger $USER</code>;
         DevDeck weist darauf hin), <strong>macOS</strong> LaunchAgent <code>de.devdeck.agent</code> (greift beim nächsten Anmelden). Der Schalter ist nur für Besitzer/Admin bedienbar, die Maschine muss online sein und den Agent ab 0.14.0 haben
         (sonst vorher „Agent updaten“). Ein „?“ hinter „Autostart“ heißt: Der Zustand wurde noch nicht gemeldet.</p>
+        <p><strong>Windows, ab Agent 0.24.2:</strong> Mit eingeschaltetem Autostart sieht eine geplante Aufgabe (<code>DevDeckAgent-&lt;Benutzer&gt;</code>) alle 5 Minuten nach, ob der Agent noch läuft, und startet ihn sonst neu –
+        zum Beispiel wenn ein Node.js-Update ihn beendet hat. Wer ihn mit <code>node packages/agent/dist/index.js stop</code> beendet, lässt ihn aus, bis er wieder gestartet wird.</p>
 
         <h3>Projekte auf einer Maschine</h3>
         <p>Im Tab <strong>Projekte</strong> einer Maschine (Agent ab 0.24.0) schaltest du ein, woran dort gearbeitet wird. Die Maschine lädt das Projekt herunter, installiert die Abhängigkeiten und
@@ -392,7 +394,7 @@ npm run build</pre>
         Hängende Aufträge („running“) werden nach 30 Minuten automatisch als fehlgeschlagen abgeschlossen.</p>
         <p><strong>Nach dem Update offline?</strong> Die Agent-Versionen 0.20.2 und 0.21.0 beendeten sich nach einem Update, ohne neu zu starten (behoben ab 0.23.1). Der neue Stand ist dann schon eingespielt,
         der Agent muss nur einmal gestartet werden. Linux mit Dienst: <code>systemctl --user start devdeck-agent</code>. Sonst im DevDeck-Ordner: <code>node packages/agent/dist/index.js start-background</code>
-        (Windows mit Autostart: ab- und wieder anmelden genügt).</p>
+        (Windows mit Autostart: ab- und wieder anmelden genügt; ab Agent 0.24.2 startet er nach spätestens 5 Minuten von selbst).</p>
         <p><strong>Empfohlen unter Linux:</strong> den Agent als systemd-Dienst betreiben – dann gibt es genau einen Prozess und er startet nach jedem Update zuverlässig mit dem neuen Code:
         im DevDeck-Ordner <code>git pull --ff-only &amp;&amp; deploy/install-agent-service.sh --replace</code> (installiert nur den Agenten, nicht den Server; <code>--replace</code> beendet von Hand gestartete Agent-Prozesse;
         für Start ohne Login einmalig <code>sudo loginctl enable-linger $USER</code>).</p>`,

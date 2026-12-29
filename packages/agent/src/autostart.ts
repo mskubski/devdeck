@@ -136,13 +136,67 @@ export function buildWindowsRunValue(node: string, entry: string, root: string):
   return `powershell.exe -NoProfile -WindowStyle Hidden -Command "Start-Process -WindowStyle Hidden -FilePath '${node}' -ArgumentList '\\"${entry}\\"','start' -WorkingDirectory '${root}'"`;
 }
 
+const system32 = (name: string): string => path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', name);
+
+/** Name der geplanten Aufgabe; je Benutzer eigen, weil alle Benutzer denselben Aufgabenordner teilen. */
+const taskName = (): string => `${RUN_NAME}-${os.userInfo().username.replace(/[^A-Za-z0-9._-]/g, '_')}`;
+
+/** Aufgabe „alle 5 Minuten nachsehen, ob der Agent läuft“. conhost --headless startet node.exe, ohne dass ein Fenster aufblitzt. */
+export function buildWindowsTaskXml(node: string, entry: string, root: string): string {
+  return `<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Description>Startet den DevDeck Agent wieder, falls er beendet wurde. Abschalten: Schalter „Autostart“ in DevDeck.</Description></RegistrationInfo>
+  <Triggers><TimeTrigger><Repetition><Interval>PT5M</Interval></Repetition><StartBoundary>2026-01-01T00:00:00</StartBoundary></TimeTrigger></Triggers>
+  <Principals><Principal id="Author"><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <ExecutionTimeLimit>PT2M</ExecutionTimeLimit>
+    <Priority>5</Priority>
+  </Settings>
+  <Actions Context="Author"><Exec>
+    <Command>${esc(system32('conhost.exe'))}</Command>
+    <Arguments>--headless "${esc(node)}" "${esc(entry)}" ensure-running</Arguments>
+    <WorkingDirectory>${esc(root)}</WorkingDirectory>
+  </Exec></Actions>
+</Task>
+`;
+}
+
+/** Aufgabe anlegen bzw. auf diese Installation umstellen (auch ohne Administratorrechte möglich). */
+async function createWindowsTask(env: AutostartEnv): Promise<boolean> {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'devdeck-task-'));
+  try {
+    const file = path.join(dir, 'task.xml');
+    fs.writeFileSync(file, `\ufeff${buildWindowsTaskXml(env.node, entryOf(env), env.root)}`, 'utf16le');
+    return (await env.run(system32('schtasks.exe'), ['/create', '/tn', taskName(), '/xml', file, '/f'])).code === 0;
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Beim Agent-Start: Bestehende Installationen mit Autostart bekommen die Aufgabe so nach dem Update von selbst. */
+export async function refreshKeepAlive(env: AutostartEnv = realEnv()): Promise<void> {
+  if (env.platform !== 'win32' || (await reg(env, ['query', WIN_RUN_KEY, '/v', RUN_NAME])).code !== 0) return;
+  for (const p of [env.node, entryOf(env), env.root]) assertSafePath(p);
+  if (!(await createWindowsTask(env))) throw new AppError('INTERNAL', 'Die geplante Aufgabe konnte nicht angelegt werden');
+}
+
 /** reg.exe statt PowerShell: legt einen fehlenden Schlüssel selbst an und hängt nicht von Modulpfaden ab. */
 const reg = (env: AutostartEnv, args: string[]): Promise<{ code: number; stdout: string }> =>
-  env.run(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'reg.exe'), args);
+  env.run(system32('reg.exe'), args);
 
 async function windowsState(env: AutostartEnv): Promise<MachineAutostart> {
   const r = await reg(env, ['query', WIN_RUN_KEY, '/v', RUN_NAME]);
-  return { enabled: r.code === 0, method: 'Windows-Autostart (Anmeldung des Benutzers)', detail: null };
+  const enabled = r.code === 0;
+  const watched = enabled && (await env.run(system32('schtasks.exe'), ['/query', '/tn', taskName()])).code === 0;
+  return {
+    enabled,
+    method: 'Windows-Autostart (Anmeldung des Benutzers)',
+    detail: enabled && !watched ? 'Wird der Agent zwischendurch beendet, startet er erst bei der nächsten Anmeldung wieder (geplante Aufgabe fehlt)' : null,
+  };
 }
 
 async function windowsSet(env: AutostartEnv, enabled: boolean): Promise<void> {
@@ -150,8 +204,12 @@ async function windowsSet(env: AutostartEnv, enabled: boolean): Promise<void> {
     for (const p of [env.node, entryOf(env), env.root]) assertSafePath(p);
     const value = buildWindowsRunValue(env.node, entryOf(env), env.root);
     const r = await reg(env, ['add', WIN_RUN_KEY, '/v', RUN_NAME, '/t', 'REG_SZ', '/d', value, '/f']);
-    if (r.code === 0) return;
+    if (r.code === 0) {
+      await createWindowsTask(env); // Klappt das nicht (z. B. Firmenrichtlinie), sagt es der Hinweis im Zustand
+      return;
+    }
   } else {
+    await env.run(system32('schtasks.exe'), ['/delete', '/tn', taskName(), '/f']);
     await reg(env, ['delete', WIN_RUN_KEY, '/v', RUN_NAME, '/f']); // Fehler auch, wenn es keinen Eintrag gibt
     if (!(await windowsState(env)).enabled) return;
   }
