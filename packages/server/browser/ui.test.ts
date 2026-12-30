@@ -53,6 +53,11 @@ async function loaded(where: string): Promise<void> {
   expect(errors, where).toEqual([]);
 }
 
+/** Bildschirmfoto zum Ansehen, nur mit DEVDECK_SHOTS=<Ordner>. */
+async function shot(name: string): Promise<void> {
+  if (process.env.DEVDECK_SHOTS) await page.screenshot({ path: `${process.env.DEVDECK_SHOTS}/${name}.png` });
+}
+
 describe('Web-UI im Browser', () => {
   it('weist falsche Anmeldung ab, meldet an und wieder ab', async () => {
     await page.goto(srv.base);
@@ -100,6 +105,62 @@ describe('Web-UI im Browser', () => {
         const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
         expect(overflow, `${tab} ragt bei ${width}px heraus`).toBeLessThanOrEqual(1);
       }
+    }
+  });
+
+  it('legt ein „Nur Backup“-Projekt an und richtet ein Sync-Backup auf eine andere Maschine ein', async () => {
+    const cookie = await srv.login(TEST_ADMIN.email, TEST_ADMIN.password);
+    const [a, b] = [await srv.enroll(cookie, 'laptop'), await srv.enroll(cookie, 'nas')];
+    for (const m of [a, b]) srv.ctx.db.run(`UPDATE machines SET agent_status='online', last_seen_at=?, agent_version='0.25.0', platform='linux', workspace_root='/data/ws' WHERE id=?`, new Date().toISOString(), m.machineId);
+    await login();
+    await page.goto(`${srv.base}/#/projects`);
+    await page.fill('#newproject [name=name]', 'Meine Dokumente');
+    await page.check('#newproject [name=kind][value=backup]');
+    await page.waitForSelector('#newproject [name=repo_remote]', { state: 'hidden' });
+    await page.click('#newproject [type=submit]');
+    await page.waitForURL(/#\/projects\/[^/?]+$/);
+    await page.locator('#content h1 .badge', { hasText: 'Nur Backup' }).waitFor();
+    expect(await page.locator('.tab[data-tab]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.tab))).toEqual(['backups', 'backuplog', 'members']);
+
+    await page.click('#btn-new-job');
+    await page.fill('#path-form [name=name]', 'Dokumente');
+    await page.selectOption('#path-form [name=machine_id]', a.machineId);
+    await page.fill('#path-form [name=path]', '/home/user/dokumente');
+    await page.click('#path-add');
+    await page.locator('#path-form [name=path]').nth(1).fill('/home/user/notiz.txt');
+    await page.selectOption('#path-form [name=target_machine_id]', b.machineId);
+    expect(await page.inputValue('#path-form [name=target_dir]')).toBe('/data/devdeck-backups/meine-dokumente');
+    await page.check('#path-form [name=kind][value=sync]');
+    await shot('nur-backup-dialog');
+    await page.click('#path-save');
+    await page.waitForSelector('.modal', { state: 'detached' });
+    await page.locator('.card[data-job] h2 .badge', { hasText: 'Sync' }).waitFor();
+    expect(await page.locator('.card[data-job]').innerText()).toContain('/home/user/notiz.txt');
+    await page.click('[data-run]');
+    await page.locator('.card[data-job] tbody .badge').first().waitFor();
+    expect(await page.locator('[data-restore], [data-replica], [data-verify], [data-scan]').count()).toBe(0);
+    await shot('nur-backup-projekt');
+
+    // Bearbeiten zeigt den gespeicherten Stand
+    await page.click('[data-edit]');
+    await page.waitForSelector('#path-form');
+    expect(await page.locator('#path-form [name=path]').count()).toBe(2);
+    expect(await page.isChecked('#path-form [name=kind][value=sync]')).toBe(true);
+    expect(await page.inputValue('#path-form [name=target_machine_id]')).toBe(b.machineId);
+    await page.click('#path-cancel');
+
+    await page.setViewportSize({ width: 390, height: 900 });
+    for (const hash of [page.url().split('#')[1], '/projects', '/dashboard']) {
+      await page.goto(`${srv.base}/#${hash}`);
+      await loaded(hash!);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), hash).toBeLessThanOrEqual(1);
+    }
+    await page.setViewportSize({ width: 1280, height: 900 });
+    for (const [hash, name] of [['/projects', 'projektliste'], ['/dashboard', 'uebersicht']] as const) {
+      await page.goto(`${srv.base}/#${hash}`);
+      await loaded(hash);
+      await page.locator('#content tr', { hasText: 'Meine Dokumente' }).first().locator('.badge', { hasText: 'Nur Backup' }).waitFor();
+      await shot(name);
     }
   });
 

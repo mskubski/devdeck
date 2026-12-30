@@ -247,6 +247,16 @@ Each project has a **Backups** tab (maintainers set up, owners restore). A backu
 
 API: `GET|POST /api/projects/:id/backup-jobs`, `PATCH|DELETE …/:jobId`, `POST …/detect`, `…/:jobId/run|scan`, `…/:jobId/backups/:backupId/verify|restore`, `GET /api/projects/:id/backup-log`.
 
+#### Backup-only projects
+
+When creating a project, choose **Coding** or **Backup only** (*Nur Backup*); the kind is shown in the project list, on the dashboard and in the project header. Backup-only projects have just the tabs Backups, Backup log and Members, and use the same jobs, schedules and log (agent ≥ 0.25.0 on every machine involved).
+
+- **Any file or folder** of a machine you own (admins: any machine) can be a source, without opting in on that machine. Whole drives, system folders, key folders (`.ssh`, `.gnupg`, `.aws`) and the agent's own folder are locked, on the server and again in the agent.
+- **Target**: a folder on the same machine or on another one. Copies between machines go through the server (`data/replica-staging`, 20 GB limit, deleted afterwards), so both must be online.
+- **Versions**: every run is a `tar.gz` bundle; the newest *x* are kept. **Sync**: a plain copy where changed files are overwritten and nothing is ever deleted. The target must be new or empty, symlinks and empty folders are skipped, and a run with unreadable files is reported as failed although all other files are up to date.
+- `.env`, key files, `.git` and `node_modules` are left out unless **Wirklich alles sichern** is on; secrets are then stored unencrypted at the target.
+- **Restore** by button only for versions on the same machine (not for archives containing symlinks). Otherwise copy the files back by hand.
+
 ### Importing existing project data
 
 **Projects → Workspaces → Import** (maintainers): the agent reads `CHANGELOG.md`, `ROADMAP.md`/`TODO.md`, `.env` and `credentials.md` in the

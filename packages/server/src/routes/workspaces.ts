@@ -142,6 +142,7 @@ export function workspaceRoutes(ctx: AppContext): Router {
     '/projects/:projectId/workspaces',
     requireProjectRole(db, 'developer'),
     asyncHandler(async (req, res) => {
+      if (req.project!.kind !== 'coding') throw new AppError('VALIDATION', '„Nur Backup“-Projekte haben keine Workspaces');
       const localPath = requireString(req.body, 'local_path');
       const repoRemote = optionalString(req.body, 'repo_remote', 500);
       const branch = optionalString(req.body, 'branch', 200);

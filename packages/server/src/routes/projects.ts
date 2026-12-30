@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { Router } from 'express';
 import {
   AppError,
+  PROJECT_KINDS,
   type MemberDto,
+  type ProjectKind,
   type ProjectDto,
   type ProjectRole,
   isProjectRole,
@@ -34,6 +36,7 @@ function toProjectDto(p: ProjectRecord, role?: ProjectRole): ProjectDto {
     id: p.id,
     name: p.name,
     slug: p.slug,
+    kind: p.kind,
     description: p.description,
     repo_remote: p.repo_remote,
     default_branch: p.default_branch,
@@ -42,6 +45,11 @@ function toProjectDto(p: ProjectRecord, role?: ProjectRole): ProjectDto {
     claude_hooks: p.claude_hooks !== 0,
     ...(role ? { role } : {}),
   };
+}
+
+function readKind(v: unknown): ProjectKind {
+  if (!(PROJECT_KINDS as readonly unknown[]).includes(v)) throw new AppError('VALIDATION', 'Projektart muss coding oder backup sein');
+  return v as ProjectKind;
 }
 
 export function projectRoutes(ctx: AppContext): Router {
@@ -96,6 +104,8 @@ export function projectRoutes(ctx: AppContext): Router {
       const description = optionalString(req.body, 'description', 4000);
       const repoRemote = optionalString(req.body, 'repo_remote', 500);
       const defaultBranch = optionalString(req.body, 'default_branch', 100) ?? 'main';
+      const kind = readKind(req.body?.kind ?? 'coding');
+      if (kind === 'backup' && repoRemote) throw new AppError('VALIDATION', '„Nur Backup“-Projekte haben kein Repository');
 
       let slug = slugify(optionalString(req.body, 'slug') ?? name);
       if (db.get('SELECT id FROM projects WHERE slug = ?', slug)) {
@@ -114,11 +124,12 @@ export function projectRoutes(ctx: AppContext): Router {
         updated_at: now,
         archived_at: null,
         claude_hooks: 1,
+        kind,
       };
       db.transaction(() => {
         db.run(
-          `INSERT INTO projects (id, name, slug, description, repo_remote, default_branch, created_at, updated_at, archived_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+          `INSERT INTO projects (id, name, slug, description, repo_remote, default_branch, created_at, updated_at, archived_at, kind)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
           project.id,
           project.name,
           project.slug,
@@ -127,6 +138,7 @@ export function projectRoutes(ctx: AppContext): Router {
           project.default_branch,
           project.created_at,
           project.updated_at,
+          project.kind,
         );
         db.run(
           'INSERT INTO project_members (project_id, user_id, role, created_at) VALUES (?, ?, ?, ?)',
@@ -146,7 +158,7 @@ export function projectRoutes(ctx: AppContext): Router {
         target_type: 'project',
         target_id: project.id,
         result: 'success',
-        detail: { name, slug },
+        detail: { name, slug, kind },
         ip: clientIp(req),
       });
       res.status(201).json({ data: toProjectDto(project, 'owner') });
@@ -173,7 +185,13 @@ export function projectRoutes(ctx: AppContext): Router {
       const archived = req.body?.archived;
       const claudeHooks = typeof req.body?.claude_hooks === 'boolean' ? Number(req.body.claude_hooks) : null;
 
+      const kind = req.body?.kind === undefined ? project.kind : readKind(req.body.kind);
+
       if (archived === true) requireConfirmation(req.body);
+      if (kind !== project.kind) {
+        const used = db.get('SELECT 1 AS x FROM workspaces WHERE project_id = ? UNION SELECT 1 FROM backup_jobs WHERE project_id = ?', project.id, project.id);
+        if (used) throw new AppError('CONFLICT', 'Die Projektart lässt sich nur ändern, solange es keine Workspaces und keine Backups gibt');
+      }
 
       db.run(
         `UPDATE projects SET
@@ -182,6 +200,7 @@ export function projectRoutes(ctx: AppContext): Router {
            repo_remote = COALESCE(?, repo_remote),
            default_branch = COALESCE(?, default_branch),
            claude_hooks = COALESCE(?, claude_hooks),
+           kind = ?,
            archived_at = CASE ? WHEN 'keep' THEN archived_at WHEN 'archive' THEN COALESCE(archived_at, ?) ELSE NULL END,
            updated_at = ?
          WHERE id = ?`,
@@ -190,6 +209,7 @@ export function projectRoutes(ctx: AppContext): Router {
         repoRemote,
         defaultBranch,
         claudeHooks,
+        kind,
         archived === true ? 'archive' : archived === false ? 'restore' : 'keep', // ohne Angabe bleibt ein archiviertes Projekt archiviert
         new Date().toISOString(),
         new Date().toISOString(),

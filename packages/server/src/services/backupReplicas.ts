@@ -187,6 +187,7 @@ function sweepStaging(ctx: AppContext): void {
     return;
   }
   for (const id of ids) {
+    if (id.startsWith('run-')) continue; // Übertragungen einzelner Läufe räumt `sweepTransfers` auf
     const row = ctx.db.get<{ state: string }>('SELECT state FROM backup_replicas WHERE id = ?', id);
     if (!row || row.state === 'idle' || row.state === 'pruning') clearStaging(ctx, id);
   }
@@ -231,14 +232,16 @@ export function getReplicaById(ctx: AppContext, id: string): ReplicaRow | undefi
 
 interface JobBrief {
   id: string;
+  mode: string;
   project_id: string;
   name: string;
   machine_id: string;
   target_dir: string;
 }
 
+/** Job aus Sicht der Replik: `machine_id` ist die Maschine, auf der seine Backups liegen. */
 function jobBrief(ctx: AppContext, jobId: string): JobBrief {
-  const job = ctx.db.get<JobBrief>('SELECT id, project_id, name, machine_id, target_dir FROM backup_jobs WHERE id = ?', jobId);
+  const job = ctx.db.get<JobBrief>('SELECT id, project_id, name, COALESCE(target_machine_id, machine_id) AS machine_id, target_dir, mode FROM backup_jobs WHERE id = ?', jobId);
   if (!job) throw new AppError('NOT_FOUND', 'Backup-Job nicht gefunden');
   return job;
 }
@@ -252,6 +255,7 @@ export interface ReplicaInput {
 /** Replik einrichten oder ändern. Bei neuer Maschine/neuem Ordner wird der Bestand neu abgeglichen (alle vorhandenen Backups werden kopiert). */
 export function setReplica(ctx: AppContext, scope: ReplicaScope, jobId: string | null, input: ReplicaInput, actor: Actor): ReplicaRow {
   const job = scope === 'job' ? jobBrief(ctx, jobId ?? '') : null;
+  if (job?.mode === 'sync') throw new AppError('VALIDATION', 'Repliken gibt es nur für Backups mit Versionen – für eine zweite Kopie bitte ein weiteres Sync-Backup anlegen');
   const existing = getReplica(ctx, scope, jobId);
   const machine = loadMachine(ctx, String(input.machine_id ?? existing?.machine_id ?? ''));
   // Eine neue Maschine darf nur binden, wer sie verwenden darf (gleiche Regel wie bei Workspaces); eine bestehende Bindung bleibt unberührt
@@ -601,7 +605,14 @@ export function transferFilePath(ctx: AppContext, row: ReplicaRow, bundle: strin
 
 /** Schreibt die Dateiliste des Zwischenspeichers, nachdem die Quelle alle Dateien übergeben hat; prüft Vollständigkeit. */
 export async function completeStaging(ctx: AppContext, row: ReplicaRow, bundle: string, raw: unknown): Promise<number> {
-  const list = (raw as { files?: unknown })?.files;
+  const files = await verifyStaged((raw as { files?: unknown })?.files, (rel) => transferFilePath(ctx, row, bundle, rel));
+  if (!files.some((f) => f.path === BACKUP_MANIFEST_FILE)) throw new AppError('VALIDATION', 'Das Backup enthält kein Manifest');
+  await fsp.writeFile(stagingIndex(ctx, row.id, bundle), JSON.stringify(files));
+  return files.length;
+}
+
+/** Prüft eine gemeldete Dateiliste gegen den Zwischenspeicher (Pfade, Größen; die Prüfsummen wurden schon beim Hochladen geprüft). */
+export async function verifyStaged(list: unknown, pathOf: (rel: string) => string): Promise<TransferFile[]> {
   if (!Array.isArray(list) || list.length === 0 || list.length > 200_000) throw new AppError('VALIDATION', 'files: Liste der Dateien erwartet');
   const files: TransferFile[] = [];
   for (const f of list) {
@@ -609,7 +620,7 @@ export async function completeStaging(ctx: AppContext, row: ReplicaRow, bundle: 
     if (!isSafeTransferPath(p)) throw new AppError('VALIDATION', 'Ungültiger Dateipfad in der Liste');
     const sha = String((f as { sha256?: unknown }).sha256 ?? '');
     if (!/^[0-9a-f]{64}$/.test(sha)) throw new AppError('VALIDATION', 'Ungültige Prüfsumme in der Liste');
-    const full = transferFilePath(ctx, row, bundle, p);
+    const full = pathOf(p);
     let size: number;
     try {
       size = (await fsp.stat(full)).size;
@@ -619,9 +630,7 @@ export async function completeStaging(ctx: AppContext, row: ReplicaRow, bundle: 
     if (size !== Number((f as { bytes?: unknown }).bytes)) throw new AppError('VALIDATION', `Größe stimmt nicht: ${p}`);
     files.push({ path: p, sha256: sha, bytes: size });
   }
-  if (!files.some((f) => f.path === BACKUP_MANIFEST_FILE)) throw new AppError('VALIDATION', 'Das Backup enthält kein Manifest');
-  await fsp.writeFile(stagingIndex(ctx, row.id, bundle), JSON.stringify(files));
-  return files.length;
+  return files;
 }
 
 // ───────────────────────────── Ausgabe für die Oberfläche ─────────────────────────────
@@ -683,7 +692,7 @@ function machineChoices(ctx: AppContext, sourceDir: string, sourcePlatform: stri
 /** Maschinen-Auswahl mit Ordner-Vorschlag für die Replik eines Jobs (ohne die Maschine des Primär-Backups). */
 export function jobReplicaOptions(ctx: AppContext, jobId: string): Array<Record<string, unknown>> {
   const job = ctx.db.get<{ id: string; machine_id: string; target_dir: string; platform: string; slug: string }>(
-    `SELECT j.id, j.machine_id, j.target_dir, m.platform, p.slug FROM backup_jobs j JOIN machines m ON m.id = j.machine_id JOIN projects p ON p.id = j.project_id WHERE j.id = ?`,
+    `SELECT j.id, m.id AS machine_id, j.target_dir, m.platform, p.slug FROM backup_jobs j JOIN machines m ON m.id = COALESCE(j.target_machine_id, j.machine_id) JOIN projects p ON p.id = j.project_id WHERE j.id = ?`,
     jobId,
   );
   if (!job) throw new AppError('NOT_FOUND', 'Backup-Job nicht gefunden');
@@ -693,8 +702,9 @@ export function jobReplicaOptions(ctx: AppContext, jobId: string): Array<Record<
 /** Übersicht für die Backup-Seite (Admin): System-Backups und alle Projekt-Jobs mit Replik-Zustand und Maschinen-Auswahl. */
 export function replicaOverview(ctx: AppContext): Record<string, unknown> {
   const jobs = ctx.db.all<{ id: string; name: string; project_id: string; project_name: string; project_slug: string; machine_id: string; machine_name: string; machine_platform: string; target_dir: string }>(
-    `SELECT j.id, j.name, j.project_id, p.name AS project_name, p.slug AS project_slug, j.machine_id, m.name AS machine_name, m.platform AS machine_platform, j.target_dir
-     FROM backup_jobs j JOIN projects p ON p.id = j.project_id JOIN machines m ON m.id = j.machine_id WHERE p.deleted_at IS NULL ORDER BY p.name, j.name`,
+    `SELECT j.id, j.name, j.project_id, p.name AS project_name, p.slug AS project_slug, m.id AS machine_id, m.name AS machine_name, m.platform AS machine_platform, j.target_dir
+     FROM backup_jobs j JOIN projects p ON p.id = j.project_id JOIN machines m ON m.id = COALESCE(j.target_machine_id, j.machine_id)
+     WHERE p.deleted_at IS NULL AND j.mode = 'versions' ORDER BY p.name, j.name`,
   );
   const systemCount = ctx.db.get<{ n: number }>(`SELECT COUNT(*) AS n FROM backups WHERE kind = 'system' AND status = 'success'`)?.n ?? 0;
   return {

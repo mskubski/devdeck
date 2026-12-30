@@ -3,6 +3,9 @@
 ## Unreleased - 2026-10-23
 
 ### Added
+- **„Nur Backup“-Projekte** (Agent 0.25.0, Migration v34): Beim Anlegen wählst du „Coding“ oder „Nur Backup“; die Art steht in Projektliste, Dashboard und Projektkopf. „Nur Backup“ sichert jede Datei und jeden Ordner einer eigenen Maschine in einen anderen Ordner oder auf eine andere Maschine, nach Zeitplan oder per „Jetzt sichern“.
+- **Versionen oder Sync:** Versionen behalten die letzten x Stände als Archiv. Sync hält eine Kopie aktuell, überträgt nur Geändertes und löscht im Ziel nie. `.env`, Schlüsseldateien, `.git` und `node_modules` bleiben weg, außer „Wirklich alles sichern“ ist an. System- und Schlüsselordner sowie ganze Laufwerke sind gesperrt.
+- Aufbewahrung nur nach Anzahl (0 Tage) geht jetzt auch bei Backups in Coding-Projekten.
 - **Projekte je Maschine** (Agent 0.24.0, Migration v33): Neuer Tab „Projekte“ auf der Maschinenseite. Projekt einschalten, und die Maschine lädt es selbst herunter, installiert Abhängigkeiten und bekommt die Secrets; ist sie offline, holt sie das innerhalb von 7 Tagen nach. Vorhandene Ordner werden übernommen, eigene Änderungen bleiben.
 - **Secrets je Maschine und Projekt**: als `.env`, `credentials.md`, beides, nur auf Abruf oder gar nicht. Staging und Produktion geben nur Owner oder Admins mit ihrem Passwort frei. Geänderte Secrets kommen von selbst an, entzogene werden gelöscht. Eigene oder geänderte Dateien werden nie ungefragt überschrieben, versionierte nie.
 - **Konnektor für GitLab** (gitlab.com, Agent 0.24.1): Projekte bei GitLab lassen sich jetzt auch mit einem Token aus DevDeck auf Maschinen laden und pushen. Scheitert das Herunterladen, nennt die Meldung das Repository, den Grund und die nächsten Schritte; nach dem Ändern der Einstellungen versucht es die Maschine von selbst noch einmal.
@@ -18,6 +21,8 @@
 - **Live-Status für Claude Code** (Agent 0.22.0, Migration v31): Dashboard und Tab „Sessions“ zeigen, ob Claude arbeitet, auf dich wartet oder bereit ist. Eingerichtet beim nächsten Sync über Hooks in `.claude/settings.local.json` des Workspaces (vorhandene Einträge bleiben, die Datei wird nie eingecheckt). Übertragen werden nur Kennung und Zustand, nie Inhalte. Abschaltbar je Projekt unter „Bearbeiten“.
 
 ### Fixed
+- Backup- und Replik-Ordner in geschützten Windows-Ordnern (z. B. `C:\Windows`) werden jetzt schon beim Einrichten abgelehnt.
+- Lehnt ein Agent ein Backup ab, steht der Grund sofort am Lauf statt erst nach einer halben Stunde.
 - **Windows-PC „offline“, obwohl er läuft** (Agent 0.24.2): Beendete etwas den Agent (z. B. ein automatisches Node.js-Update), blieb er bis zur nächsten Anmeldung aus. Bei eingeschaltetem Autostart prüft jetzt eine geplante Aufgabe alle 5 Minuten und startet ihn neu, ohne Administratorrechte. Die Maschinenseite erklärt außerdem, was „offline“ bedeutet.
 - **Agent nach dem Update offline** (Agent 0.23.1): Agents mit 0.20.2 oder 0.21.0 beendeten sich nach dem Update, ohne neu zu starten; DevDeck zeigte weiter die alte Version. Betroffene Agents einmal von Hand starten. DevDeck sagt jetzt auch, wenn sich ein Agent nach dem Update nicht mehr meldet.
 - Auf dem Handy war der Abmelde-Knopf aus dem Bild geschoben; lange Projektnamen werden in der Kopfzeile gekürzt.

@@ -739,6 +739,23 @@ const MIGRATIONS: string[] = [
   ALTER TABLE workspaces ADD COLUMN secrets_attempt_at TEXT;
   ALTER TABLE workspaces ADD COLUMN secrets_state_json TEXT;
   `,
+  // v34 – „Nur Backup“-Projekte: Projektart; Backup-Jobs als Versionen oder Sync, auf Wunsch mit Ziel auf einer anderen Maschine.
+  // target_machine_id NULL = Ziel liegt auf der Maschine, die sichert
+  `
+  ALTER TABLE projects ADD COLUMN kind TEXT NOT NULL DEFAULT 'coding';
+  ALTER TABLE backup_jobs ADD COLUMN mode TEXT NOT NULL DEFAULT 'versions';
+  ALTER TABLE backup_jobs ADD COLUMN target_machine_id TEXT REFERENCES machines(id) ON DELETE CASCADE;
+  -- laufende Übertragungen Quelle → Server → Ziel, je Lauf eine Zeile
+  CREATE TABLE backup_transfers (
+    run_id TEXT PRIMARY KEY REFERENCES project_backups(id) ON DELETE CASCADE,
+    job_id TEXT NOT NULL REFERENCES backup_jobs(id) ON DELETE CASCADE,
+    phase TEXT NOT NULL,
+    bundle TEXT,
+    cursor TEXT,
+    stats_json TEXT,
+    created_at TEXT NOT NULL
+  );
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

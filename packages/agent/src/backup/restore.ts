@@ -13,6 +13,7 @@ import { log } from '../logger.js';
 import { resolveWorkspacePath } from '../actions/workspaceStatus.js';
 import { readManifest, verifyBundleDir } from './bundle.js';
 import { safeJoin } from './fsutil.js';
+import { resolveRestorePath } from './paths.js';
 import { restoreDirectory, restorePostgres, restoreSqlite } from './local.js';
 import { checkTargetDir, createBackup, fetchJobSecrets, needSecret, releaseJob, Reporter } from './run.js';
 import { restoreSupabase } from './supabase.js';
@@ -103,6 +104,9 @@ export async function runRestoreJob(options: RestoreOptions): Promise<void> {
         done.push({ id: s.id, kind: s.kind });
       } else if (s.kind === 'sqlite') {
         restoreSqlite(path.join(bundleDir, 'sqlite', `${s.id}.sqlite`), resolveWorkspacePath({ config: options.config }, s.config.path), preDir, s.id);
+        done.push({ id: s.id, kind: s.kind });
+      } else if (s.kind === 'path') {
+        await restoreDirectory(path.join(bundleDir, 'files', `${s.id}.tar.gz`), resolveRestorePath(s.config.path), preDir, s.id);
         done.push({ id: s.id, kind: s.kind });
       } else {
         await restoreDirectory(path.join(bundleDir, 'files', `${s.id}.tar.gz`), resolveWorkspacePath({ config: options.config }, s.config.path), preDir, s.id);

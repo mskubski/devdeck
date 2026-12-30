@@ -82,8 +82,12 @@ describe('Backup: Aufbewahrung', () => {
     expect(selectBundlesToDelete([day(400), day(500)], { keep_days: 1, keep_min: 5 }, now)).toEqual([]);
   });
 
+  it('keep_days 0: es zählt nur die Anzahl', () => {
+    expect(selectBundlesToDelete([day(1), day(2), day(3)], { keep_days: 0, keep_min: 2 }, now)).toEqual(['b3']);
+  });
+
   it('validiert Grenzen', () => {
-    expect(() => normalizeBackupRetention({ keep_days: 0 })).toThrow();
+    expect(() => normalizeBackupRetention({ keep_days: -1 })).toThrow();
     expect(() => normalizeBackupRetention({ keep_min: 1.5 })).toThrow();
     expect(normalizeBackupRetention({})).toEqual({ keep_days: 30, keep_min: 5 });
   });

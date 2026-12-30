@@ -2,6 +2,7 @@ import { get, state } from '../lib/api.js';
 import { $, esc, fmtDate, timeAgo, refreshLater } from '../lib/ui.js';
 import { icon } from '../lib/icons.js';
 import { liveBadge } from '../lib/liveState.js';
+import { kindBadge, isBackupProject } from '../lib/projectKind.js';
 import { appsCell } from './project/apps.js';
 
 /** Dashboard (Startseite): Projekte, Maschinen, Backups und Monitoring auf einen Blick – jede Zeile führt in den passenden Bereich. */
@@ -81,21 +82,23 @@ function backupCell(p) {
     <div class="text-sm muted">${b.last_success_at ? `zuletzt ${esc(timeAgo(b.last_success_at))}` : 'noch kein Erfolg'}</div>`;
 }
 
+const DASH = '<td class="muted text-sm">–</td>';
+
 function projectRows(list) {
   if (!list.length) return `<tr><td colspan="7"><div class="empty-state"><div class="icon">${icon('folder', { size: 32 })}</div>Noch keine Projekte.</div></td></tr>`;
   return list.map((p) => `
     <tr>
       <td>
-        <a class="link" href="${shortHref(p.href)}"><strong>${esc(p.name)}</strong></a>${p.archived ? ' <span class="badge">archiviert</span>' : ''}
+        <a class="link" href="${shortHref(p.href)}"><strong>${esc(p.name)}</strong></a> ${kindBadge(p.kind)}${p.archived ? ' <span class="badge">archiviert</span>' : ''}
         <div class="text-sm muted dash-clip" title="${esc(p.description ?? '')}">${esc(p.description || p.repo_remote || '–')}</div>
       </td>
-      <td>${versionCell(p)}</td>
+      ${isBackupProject(p) ? DASH.repeat(3) : `<td>${versionCell(p)}</td>
       <td>${appsCell(p)}</td>
-      <td>${codeCell(p)}</td>
-      <td class="text-sm">
+      <td>${codeCell(p)}</td>`}
+      ${isBackupProject(p) ? DASH : `<td class="text-sm">
         <a class="link" href="${shortHref(p.href)}?tab=tasks" title="Offene Tasks">${n(p.open_tasks)} Task${p.open_tasks === 1 ? '' : 's'}</a>
         ${p.open_issues ? `<div><a class="link muted" href="${shortHref(p.href)}?tab=issues" title="Offene Known Issues">${n(p.open_issues)} Known Issue${p.open_issues === 1 ? '' : 's'}</a></div>` : ''}
-      </td>
+      </td>`}
       <td>${monitoringCell(p)}</td>
       <td>${backupCell(p)}</td>
     </tr>`).join('');
@@ -128,7 +131,7 @@ function jobRows(jobs) {
   return jobs.slice(0, 20).map((j) => `
     <tr>
       <td><a class="link" href="${shortHref(j.href)}"><strong>${esc(j.name)}</strong></a><div class="text-sm muted">${esc(j.project.name)}${j.enabled ? '' : ' · aus'}</div></td>
-      <td class="text-sm muted">${esc(j.machine ?? '–')}</td>
+      <td class="text-sm muted">${esc(j.machine ?? '–')}${j.target_machine ? ` → ${esc(j.target_machine)}` : ''}${j.mode === 'sync' ? '<div>Sync</div>' : ''}</td>
       <td><span class="badge ${JOB_CLASS[j.state] ?? ''}" title="${esc(j.last_error ?? '')}">${esc(JOB_LABEL[j.state] ?? j.state)}</span></td>
       <td class="text-sm">${j.last_run_at ? `${esc(fmtDate(j.last_run_at))}<div class="muted">${esc(j.last_status === 'success' ? 'erfolgreich' : j.last_status === 'failed' ? 'fehlgeschlagen' : j.last_status ?? '')}</div>` : '<span class="muted">–</span>'}</td>
       <td class="text-sm muted">${j.last_success_at ? esc(timeAgo(j.last_success_at)) : '–'}${j.last_size_bytes ? `<div>${esc(fmtBytes(j.last_size_bytes))}</div>` : ''}</td>

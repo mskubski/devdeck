@@ -31,7 +31,7 @@ import { sanitizeFacts } from '../services/architecture/facts.js';
 import { sanitizeApplications, sanitizeAutostart, sanitizeInventory, sanitizePatches, sanitizeRemote } from '../services/inventory.js';
 import { pruneMachineLogs, sanitizeLogReport, storeMachineLogs } from '../services/machineLogs.js';
 import { getProjectMembership } from '../auth/middleware.js';
-import { ingestReport } from '../services/projectBackups.js';
+import { failRefusedRun, ingestReport } from '../services/projectBackups.js';
 import { mountReplicaTransferRoutes } from './agentReplicas.js';
 import { ingestProbeResults, probesFor } from '../services/monitoring.js';
 
@@ -302,7 +302,7 @@ export function agentRoutes(ctx: AppContext): Router {
           let projectId: string | null = null;
           if (wsProject) {
             const project = db.get<{ id: string }>(
-              'SELECT id FROM projects WHERE deleted_at IS NULL AND (slug = ? OR lower(name) = lower(?))',
+              "SELECT id FROM projects WHERE deleted_at IS NULL AND kind = 'coding' AND (slug = ? OR lower(name) = lower(?))",
               wsProject,
               wsProject,
             );
@@ -420,6 +420,9 @@ export function agentRoutes(ctx: AppContext): Router {
         // Entfernen ohne Zugriff aufs Projekt: Der Agent kann den neuen Stand nicht selbst melden
         const p = JSON.parse(cmdRow.payload_json ?? '{}') as { workspace_id?: string; revoke?: boolean; revision?: string };
         if (p.revoke && p.workspace_id) recordSecretDelivery(db, p.workspace_id, p.revision, resultData);
+      }
+      if (status === 'failed' && outcome.first && (cmdRow?.action === 'backup.run' || cmdRow?.action === 'backup.receive')) {
+        failRefusedRun(ctx, machine.id, cmdRow.payload_json, String(req.body?.error?.message ?? ''));
       }
       if (status === 'failed' && cmdRow?.action === 'remote.open') {
         try {

@@ -43,6 +43,23 @@ export async function backupDirectory(source: string, dest: string, extraExclude
   return fs.statSync(dest).size;
 }
 
+/**
+ * Datei oder Ordner (Quelle `path`) als .tar.gz. Gleiches Format wie `backupDirectory`; eine einzelne Datei liegt allein im Archiv.
+ * Ändert sich eine Datei während des Lesens, meldet GNU-tar das mit Code 1 – das Archiv ist trotzdem vollständig.
+ */
+export async function backupPath(source: string, dest: string, exclude: { names: string[]; paths: string[] }): Promise<number> {
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  const base = path.basename(source);
+  const excludes = [...exclude.names, ...exclude.paths.map((rel) => `${base}/${rel}`)].flatMap((p) => ['--exclude', p]);
+  try {
+    await run(tarProgram(), ['-czf', dest, ...excludes, '-C', path.dirname(source), '--', base.startsWith('@') ? `./${base}` : base]); // „@name“ hieße für bsdtar: Inhalt eines Archivs übernehmen
+  } catch (err) {
+    const text = err instanceof Error ? err.message : '';
+    if (process.platform !== 'linux' || !/file changed as we read it/.test(text) || /Cannot|Exiting with failure/.test(text)) throw err;
+  }
+  return fs.statSync(dest).size;
+}
+
 /** Verbindungsdaten für pg_dump/pg_restore: nur über Umgebungsvariablen (nie als Argument, sonst in der Prozessliste sichtbar). */
 export function pgEnv(connection: string): { env: Record<string, string>; database: string } {
   let u: URL;

@@ -16,10 +16,15 @@ export interface LoginRequest {
   password: string;
 }
 
+/** `coding`: Projekt mit Quellcode; `backup`: sichert nur Dateien und Ordner von Maschinen. */
+export const PROJECT_KINDS = ['coding', 'backup'] as const;
+export type ProjectKind = (typeof PROJECT_KINDS)[number];
+
 export interface ProjectDto {
   id: string;
   name: string;
   slug: string;
+  kind: ProjectKind;
   description: string | null;
   repo_remote: string | null;
   default_branch: string | null;

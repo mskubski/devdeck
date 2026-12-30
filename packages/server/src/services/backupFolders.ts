@@ -19,7 +19,7 @@ export function folderUsers(ctx: AppContext, machineId: string, platform: string
   const wanted = folderKey(platform, dir);
   const rows = ctx.db.all<{ type: 'replica' | 'job'; key: string; target_dir: string }>(
     `SELECT 'replica' AS type, job_key AS key, target_dir FROM backup_replicas WHERE machine_id = ?
-     UNION ALL SELECT 'job', id, target_dir FROM backup_jobs WHERE machine_id = ?`,
+     UNION ALL SELECT 'job', id, target_dir FROM backup_jobs WHERE COALESCE(target_machine_id, machine_id) = ?`,
     machineId, machineId,
   );
   return rows
