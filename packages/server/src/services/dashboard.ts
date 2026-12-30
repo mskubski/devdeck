@@ -1,5 +1,5 @@
 import { liveSessions, type LiveSession } from './liveSessions.js';
-import { isAgentOutdated, nextScheduledRun, normalizeBackupSchedule, type BackupSchedule } from '@devdeck/shared';
+import { isAgentOutdated, nextScheduledRun, normalizeBackupSchedule, type BackupSchedule, type ProjectKind } from '@devdeck/shared';
 import type { AppContext } from '../context.js';
 import { appSummaries, type AppSummary } from './projectApps.js';
 import { monitorDtos, projectMonitoring, visibleMonitors, type ProjectMonitoring } from './monitoring.js';
@@ -27,6 +27,7 @@ export type JobState = 'ok' | 'failed' | 'running' | 'never' | 'overdue';
 export interface DashboardProject {
   id: string;
   name: string;
+  kind: ProjectKind;
   role: string | null;
   description: string | null;
   repo_remote: string | null;
@@ -82,6 +83,9 @@ export interface DashboardBackupJob {
   name: string;
   project: { id: string; name: string };
   machine: string | null;
+  /** gesetzt, wenn das Ziel auf einer anderen Maschine liegt */
+  target_machine: string | null;
+  mode: string;
   state: JobState;
   enabled: boolean;
   last_run_at: string | null;
@@ -166,12 +170,12 @@ export function buildDashboard(ctx: AppContext, user: { id: string; system_role:
 
   // ── Projekte (nur sichtbare) ──
   const projectRows = db.all<{
-    id: string; name: string; description: string | null; repo_remote: string | null; default_branch: string; archived_at: string | null; role: string | null;
+    id: string; name: string; kind: ProjectKind; description: string | null; repo_remote: string | null; default_branch: string; archived_at: string | null; role: string | null;
   }>(
     isAdmin
-      ? `SELECT p.id, p.name, p.description, p.repo_remote, p.default_branch, p.archived_at, m.role FROM projects p
+      ? `SELECT p.id, p.name, p.kind, p.description, p.repo_remote, p.default_branch, p.archived_at, m.role FROM projects p
          LEFT JOIN project_members m ON m.project_id = p.id AND m.user_id = ? WHERE p.deleted_at IS NULL ORDER BY p.name`
-      : `SELECT p.id, p.name, p.description, p.repo_remote, p.default_branch, p.archived_at, m.role FROM projects p
+      : `SELECT p.id, p.name, p.kind, p.description, p.repo_remote, p.default_branch, p.archived_at, m.role FROM projects p
          JOIN project_members m ON m.project_id = p.id AND m.user_id = ? WHERE p.deleted_at IS NULL ORDER BY p.name`,
     user.id,
   );
@@ -234,9 +238,9 @@ export function buildDashboard(ctx: AppContext, user: { id: string; system_role:
 
   // ── Backup-Jobs (nur der letzte Lauf je Job) ──
   const jobRows = ids.length
-    ? db.all<{ id: string; project_id: string; name: string; machine_id: string; enabled: number; schedule_json: string; last_triggered_at: string | null; machine_name: string | null }>(
-        `SELECT j.id, j.project_id, j.name, j.machine_id, j.enabled, j.schedule_json, j.last_triggered_at, m.name AS machine_name
-         FROM backup_jobs j LEFT JOIN machines m ON m.id = j.machine_id WHERE j.project_id IN (${inIds}) ORDER BY j.name`,
+    ? db.all<{ id: string; project_id: string; name: string; machine_id: string; enabled: number; schedule_json: string; last_triggered_at: string | null; machine_name: string | null; target_name: string | null; mode: string }>(
+        `SELECT j.id, j.mode, t.name AS target_name, j.project_id, j.name, j.machine_id, j.enabled, j.schedule_json, j.last_triggered_at, m.name AS machine_name
+         FROM backup_jobs j LEFT JOIN machines m ON m.id = j.machine_id LEFT JOIN machines t ON t.id = j.target_machine_id WHERE j.project_id IN (${inIds}) ORDER BY j.name`,
         ...ids,
       )
     : [];
@@ -275,6 +279,8 @@ export function buildDashboard(ctx: AppContext, user: { id: string; system_role:
       name: j.name,
       project: { id: j.project_id, name: names.get(j.project_id) ?? '' },
       machine: j.machine_name,
+      target_machine: j.target_name,
+      mode: j.mode,
       state,
       enabled: j.enabled === 1,
       last_run_at: run?.created_at ?? null,
@@ -332,6 +338,7 @@ export function buildDashboard(ctx: AppContext, user: { id: string; system_role:
     return {
       id: p.id,
       name: p.name,
+      kind: p.kind,
       role: p.role ?? (isAdmin ? 'owner' : null),
       description: p.description,
       repo_remote: p.repo_remote,

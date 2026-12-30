@@ -13,6 +13,7 @@ import { scanBundles, verifyBundleDir } from '../backup/bundle.js';
 import { safeJoin } from '../backup/fsutil.js';
 import { checkTargetDir, claimJob, releaseJob, Reporter, runBackupJob } from '../backup/run.js';
 import { runRestoreJob } from '../backup/restore.js';
+import { receiveStep, sendStep, type TransferPayload } from '../backup/transfer.js';
 import { exportBundle, importBundle, pruneReplica } from '../backup/replica.js';
 import { log } from '../logger.js';
 
@@ -115,16 +116,50 @@ registerAction('backup.scan', async (ctx) => {
   return { bundles: bundles.length, target_dir: targetDir };
 });
 
+const transferPayload = (p: Record<string, unknown>, jobId: string, runId: string, mode: 'versions' | 'sync'): TransferPayload => ({
+  jobId, runId, mode,
+  targetDir: typeof p.target_dir === 'string' ? p.target_dir : '',
+  trigger: typeof p.trigger === 'string' ? p.trigger : 'manual',
+  cursor: typeof p.cursor === 'string' ? p.cursor : null,
+  bundle: typeof p.bundle === 'string' ? p.bundle : null,
+  retention: normalizeBackupRetention(p.retention),
+});
+
+/** Lauf im Hintergrund; Ergebnis und Fehler meldet er selbst. */
+function background(jobId: string, work: Promise<void>): void {
+  void work
+    .catch((err) => log.error(`Backup-Übertragung abgebrochen: ${err instanceof Error ? err.message : String(err)}`))
+    .finally(() => releaseJob(jobId));
+}
+
+/** backup.receive – Ziel-Maschine: Bestand melden (`index`) bzw. übertragene Dateien ablegen (`store`). */
+registerAction('backup.receive', async (ctx) => {
+  const jobId = str(ctx.payload.job_id, 'job_id');
+  const runId = str(ctx.payload.run_id, 'run_id');
+  const step = ctx.payload.step === 'index' ? 'index' : 'store';
+  const p = transferPayload(ctx.payload, jobId, runId, ctx.payload.mode === 'sync' ? 'sync' : 'versions');
+  str(p.targetDir, 'target_dir');
+  claimJob(jobId);
+  background(jobId, receiveStep(ctx.client, step, p));
+  return { started: true };
+});
+
 /** backup.run – Backup im Hintergrund starten (blockiert die Auftragsschlange nicht); Fortschritt/Ergebnis kommen per Meldung. */
 registerAction('backup.run', async (ctx) => {
   const jobId = str(ctx.payload.job_id, 'job_id');
   const runId = str(ctx.payload.run_id, 'run_id');
-  const targetDir = str(ctx.payload.target_dir, 'target_dir');
+  const targetDir = ctx.payload.transfer === true ? '' : str(ctx.payload.target_dir, 'target_dir');
   const sources = normalizeBackupSources(ctx.payload.sources);
   const retention = normalizeBackupRetention(ctx.payload.retention);
+  const mode = ctx.payload.mode === 'sync' ? 'sync' : 'versions';
   claimJob(jobId);
+  // Ziel auf einer anderen Maschine: nur einsammeln und an den Server übergeben
+  if (ctx.payload.transfer === true) {
+    background(jobId, sendStep(ctx.client, ctx.config, { ...transferPayload(ctx.payload, jobId, runId, mode), sources }));
+    return { started: true };
+  }
   void runBackupJob({
-    client: ctx.client, config: ctx.config, jobId, runId, targetDir, sources, retention,
+    client: ctx.client, config: ctx.config, jobId, runId, targetDir, sources, retention, mode,
     trigger: typeof ctx.payload.trigger === 'string' ? ctx.payload.trigger : 'manual',
   }).catch((err) => {
     releaseJob(jobId);

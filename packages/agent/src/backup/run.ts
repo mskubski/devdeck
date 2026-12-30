@@ -5,8 +5,10 @@ import {
   BACKUP_MANIFEST_FILE,
   BUNDLE_NAME_PATTERN,
   bundleNameFor,
+  isPathWithin,
   selectBundlesToDelete,
   type BackupBundleInfo,
+  type BackupMode,
   type BackupReport,
   type BackupRetention,
   type BackupSource,
@@ -17,7 +19,9 @@ import { log } from '../logger.js';
 import { resolveWorkspacePath } from '../actions/workspaceStatus.js';
 import { buildItems, newManifestBase, scanBundles, writeManifest, type SourceResult } from './bundle.js';
 import { dirBytes, safeJoin } from './fsutil.js';
-import { backupDirectory, backupPostgres, backupSqlite } from './local.js';
+import { backupDirectory, backupPath, backupPostgres, backupSqlite } from './local.js';
+import { agentDir, assertHasContent, exclusionsFor, resolveSourcePath, type PathExclusions } from './paths.js';
+import { syncLocal } from './sync.js';
 import { trackJob } from '../jobs.js';
 import { backupSupabase, legacyManifestFields, type SupabaseBackupResult } from './supabase.js';
 import { move } from '../move.js';
@@ -114,6 +118,7 @@ export interface RunOptions {
   sources: BackupSource[];
   retention: BackupRetention;
   trigger: string;
+  mode?: BackupMode;
   /** false: Aufbewahrung nicht anwenden (z. B. Sicherheits-Backup vor einem Restore) */
   applyRetention?: boolean;
 }
@@ -155,7 +160,19 @@ export async function createBackup(options: RunOptions, reporter: Reporter): Pro
   const enabled = sources.filter((s) => s.enabled);
   // Ordner-Quellen dürfen den Backup-Ordner nicht enthalten (sonst sichert sich das Backup selbst)
   const resolved = new Map<string, string>();
+  const exclusions = new Map<string, PathExclusions>();
   for (const s of enabled) {
+    if (s.kind === 'path') {
+      const real = resolveSourcePath(s.config.path);
+      const ex = exclusionsFor(s, real);
+      assertHasContent(s, real, ex);
+      if (isPathWithin(process.platform, real, targetDir) && !isPathWithin(process.platform, agentDir(), targetDir)) {
+        throw new AppError('VALIDATION', `Der Backup-Ordner liegt innerhalb der Quelle „${s.label}“ – bitte einen anderen Ordner wählen`);
+      }
+      resolved.set(s.id, real);
+      exclusions.set(s.id, ex);
+      continue;
+    }
     if (s.kind !== 'files' && s.kind !== 'sqlite') continue;
     const p = resolveWorkspacePath({ config }, s.config.path);
     resolved.set(s.id, p);
@@ -204,6 +221,9 @@ export async function createBackup(options: RunOptions, reporter: Reporter): Pro
       } else if (s.kind === 'sqlite') {
         const bytes = await backupSqlite(resolved.get(s.id)!, path.join(partial, 'sqlite', `${s.id}.sqlite`));
         results.push({ id: s.id, kind: s.kind, label: s.label, bytes, detail: {} });
+      } else if (s.kind === 'path') {
+        const bytes = await backupPath(resolved.get(s.id)!, path.join(partial, 'files', `${s.id}.tar.gz`), exclusions.get(s.id)!);
+        results.push({ id: s.id, kind: s.kind, label: s.label, bytes, detail: {} });
       } else {
         const bytes = await backupDirectory(resolved.get(s.id)!, path.join(partial, 'files', `${s.id}.tar.gz`), (s.config.exclude as string[] | undefined) ?? []);
         results.push({ id: s.id, kind: s.kind, label: s.label, bytes, detail: {} });
@@ -234,6 +254,13 @@ export async function runBackupJob(options: RunOptions): Promise<void> {
   reporter.start();
   try {
     await reporter.send({ status: 'running', progress: 'Start …' });
+    if (options.mode === 'sync') {
+      const sync = await syncLocal({ sources: options.sources, targetDir: options.targetDir, jobId: options.jobId, progress: (t) => reporter.progress(t) });
+      reporter.stop();
+      await reporter.send({ status: 'success', sync });
+      log.info(`Sync abgeschlossen: ${sync.copied} von ${sync.files} Dateien kopiert, ${sync.problem_count} Probleme`);
+      return;
+    }
     const { bundle, deleted } = await createBackup(options, reporter);
     reporter.stop();
     await reporter.send({

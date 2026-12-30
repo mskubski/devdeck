@@ -545,6 +545,18 @@ npm run build</pre>
           <li><strong>Prüfen:</strong> vergleicht die Prüfsummen (ältere Backups: Vollständigkeit der Tabellendateien).</li>
           <li><strong>Fehlschläge:</strong> Schlägt eine Quelle fehl, wird kein halbes Backup abgelegt (frühere Backups bleiben unangetastet), und der Fehler steht in der Liste und im Tab <em>Backup-Log</em> (dort auch geplante Backups, die nicht gestartet werden konnten, etwa weil die Maschine offline war).</li>
         </ul>
+        <h3>„Nur Backup“-Projekte: beliebige Dateien und Ordner</h3>
+        <p>Beim Anlegen eines Projekts wählst du <strong>Coding</strong> oder <strong>Nur Backup</strong>; die Art steht in der Projektliste, im Dashboard und oben im Projekt. „Nur Backup“-Projekte haben kein Repository, nur die Tabs
+        <em>Backups</em>, <em>Backup-Log</em> und <em>Mitglieder</em>. Alle beteiligten Maschinen brauchen den Agent ab 0.25.0.</p>
+        <ul>
+          <li><strong>Was:</strong> jede Datei und jeder Ordner einer <em>eigenen</em> Maschine, ohne Freigabe auf der Maschine. Gesperrt sind ganze Laufwerke, Systemordner, Schlüsselordner (<code>.ssh</code>, <code>.gnupg</code>, <code>.aws</code>) und der Ordner des Agents.</li>
+          <li><strong>Wirklich alles sichern:</strong> Normalerweise bleiben <code>.env</code>-Dateien, Schlüsseldateien, <code>.git</code> und <code>node_modules</code> weg. Mit dem Schalter kommen sie mit; Geheimnisse liegen dann unverschlüsselt im Ziel.</li>
+          <li><strong>Wohin:</strong> ein Ordner auf derselben oder einer anderen Maschine. Bei einer anderen Maschine müssen beide online sein; die Daten laufen über den DevDeck-Server und werden dort danach gelöscht.</li>
+          <li><strong>Versionen:</strong> Jeder Lauf ist ein eigenes Archiv, die letzten x bleiben erhalten.</li>
+          <li><strong>Sync:</strong> Eine Kopie, die jeder Lauf überschreibt; übertragen wird nur Geändertes, gelöscht wird im Ziel nie. Der Zielordner muss neu oder leer sein. Verknüpfungen und leere Ordner werden ausgelassen.
+            Lassen sich einzelne Dateien nicht lesen, gilt der Lauf als fehlgeschlagen und nennt sie – alle anderen sind trotzdem aktuell.</li>
+          <li><strong>Zurückholen:</strong> Versionen auf derselben Maschine per „Restore …“ (nicht bei Archiven mit Verknüpfungen). Bei Sync und bei einem Ziel auf einer anderen Maschine die Dateien von Hand zurückkopieren.</li>
+        </ul>
         <h3>Replikation: Backups auf eine zweite Maschine kopieren</h3>
         <p>Jedes Backup lässt sich zusätzlich auf einer <strong>zweiten Maschine</strong> ablegen – für die Backups eines Projekts (Tab <em>Backups</em> → beim Job „Auf zweite Maschine sichern“) und für die System-Backups von DevDeck selbst
         (Menü <em>Backups</em> → Karte „Replikation“, dort auch eine Übersicht über <em>alle</em> Projekte). Das Erst-Backup liegt wie bisher auf der Quell-Maschine im gewählten Ordner, die Replik auf der Ziel-Maschine.</p>

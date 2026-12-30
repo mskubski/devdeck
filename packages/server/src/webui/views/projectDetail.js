@@ -3,6 +3,7 @@ import { get, patch } from '../lib/api.js';
 import { $, esc, badge, formModal, toast, closeModal } from '../lib/ui.js';
 import { roleAtLeast } from '../lib/roles.js';
 import { icon } from '../lib/icons.js';
+import { kindBadge, isBackupProject } from '../lib/projectKind.js';
 import { renderOverview } from './project/overview.js';
 import { renderMembers } from './project/members.js';
 import { renderTasks } from './project/tasks.js';
@@ -34,11 +35,18 @@ const TABS = [
   { key: 'synclog', icon: 'info', label: 'Sync-Log', render: renderSyncLog },
 ];
 
+/** „Nur Backup“-Projekte zeigen nur, was es dort gibt; der erste Tab ist die Startseite. */
+const BACKUP_TABS = ['backups', 'backuplog', 'members'].map((key) => TABS.find((t) => t.key === key));
+
 export async function renderProjectDetail(el, idAndQuery, setBreadcrumb) {
   const [rawId, qs] = idAndQuery.split('?');
   const id = encodeURIComponent(rawId);
-  const activeTab = new URLSearchParams(qs ?? '').get('tab') || 'overview';
   const project = await get(`/api/projects/${id}`);
+  const onlyBackup = isBackupProject(project);
+  const tabs = onlyBackup ? BACKUP_TABS : TABS;
+  const wanted = new URLSearchParams(qs ?? '').get('tab');
+  const active = tabs.find((t) => t.key === wanted) ?? tabs[0];
+  const activeTab = active.key;
   setBreadcrumb?.(project.name, 'Projekte');
   const canEdit = roleAtLeast(project.role, 'maintainer');
   const canDelete = roleAtLeast(project.role, 'owner');
@@ -50,22 +58,21 @@ export async function renderProjectDetail(el, idAndQuery, setBreadcrumb) {
           <div class="menu-wrap">
             <button class="btn ghost icon-only" id="project-menu-btn" type="button" aria-haspopup="true" aria-expanded="false" title="Alle Bereiche des Projekts" aria-label="Projektmenü">${icon('menu', { size: 18 })}</button>
             <div class="menu-pop hidden" id="project-menu" role="menu">
-              ${TABS.map((t) => `<button class="menu-item ${t.key === activeTab ? 'active' : ''}" role="menuitem" data-tab="${t.key}">${icon(t.icon, { size: 16 })}<span>${t.label}</span></button>`).join('')}
+              ${tabs.map((t) => `<button class="menu-item ${t.key === activeTab ? 'active' : ''}" role="menuitem" data-tab="${t.key}">${icon(t.icon, { size: 16 })}<span>${t.label}</span></button>`).join('')}
             </div>
           </div>
-          <h1>${esc(project.name)} ${badge(project.role || 'member', 'accent')}</h1>
+          <h1>${esc(project.name)} ${kindBadge(project.kind)} ${badge(project.role || 'member', 'accent')}</h1>
         </div>
         <p class="lede">${esc(project.description || 'Keine Beschreibung hinterlegt.')}</p>
       </div>
       ${canEdit ? `<div class="page-actions"><button class="btn ghost sm" id="btn-edit-project">Bearbeiten</button>${canDelete ? `<button class="btn ghost sm danger" id="btn-delete-project">${icon('trash', { size: 16 })}<span>Löschen</span></button>` : ''}</div>` : ''}
     </div>
     <div class="tabs" id="project-tabs">
-      ${TABS.map((t) => `<button class="tab ${t.key === activeTab ? 'active' : ''}" data-tab="${t.key}">${icon(t.icon, { size: 16 })}${t.label}</button>`).join('')}
+      ${tabs.map((t) => `<button class="tab ${t.key === activeTab ? 'active' : ''}" data-tab="${t.key}">${icon(t.icon, { size: 16 })}${t.label}</button>`).join('')}
     </div>
     <div id="tab-body"></div>`;
 
   const body = $('#tab-body', el);
-  const active = TABS.find((t) => t.key === activeTab) ?? TABS[0];
   await active.render(body, project);
 
   for (const btn of el.querySelectorAll('[data-tab]')) {
@@ -102,12 +109,12 @@ export async function renderProjectDetail(el, idAndQuery, setBreadcrumb) {
           <textarea name="description" rows="4" maxlength="4000">${esc(project.description || '')}</textarea>
           <span class="muted text-sm">Maximal 4000 Zeichen.</span>
         </label>
-        <label>Git-Remote <input name="repo_remote" value="${esc(project.repo_remote || '')}" maxlength="500" placeholder="https://github.com/..." /></label>
+        ${onlyBackup ? '' : `<label>Git-Remote <input name="repo_remote" value="${esc(project.repo_remote || '')}" maxlength="500" placeholder="https://github.com/..." /></label>
         <label>Standard-Branch <input name="default_branch" value="${esc(project.default_branch || 'main')}" maxlength="100" /></label>
         <label class="toggle"><input type="checkbox" role="switch" name="claude_hooks" ${project.claude_hooks ? 'checked' : ''}><span class="track"></span>Live-Status von Claude Code</label>
-        <p class="muted text-sm">Wird beim nächsten Sync je Workspace eingerichtet oder entfernt.</p>`,
+        <p class="muted text-sm">Wird beim nächsten Sync je Workspace eingerichtet oder entfernt.</p>`}`,
       onSubmit: async (res) => {
-        await patch(`/api/projects/${id}`, { ...res.data, claude_hooks: Boolean(res.data.claude_hooks) });
+        await patch(`/api/projects/${id}`, onlyBackup ? res.data : { ...res.data, claude_hooks: Boolean(res.data.claude_hooks) });
         closeModal();
         toast('Projekt aktualisiert', 'success');
         renderProjectDetail(el, idAndQuery, setBreadcrumb);

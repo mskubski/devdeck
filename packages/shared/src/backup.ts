@@ -1,7 +1,7 @@
 /** DevDeck – Projekt-Backups: Quellen, Zeitplan, Aufbewahrung (gemeinsam für Server und Agent). */
 import { AppError } from './errors.js';
 
-export const BACKUP_SOURCE_KINDS = ['supabase', 'postgres', 'sqlite', 'files'] as const;
+export const BACKUP_SOURCE_KINDS = ['supabase', 'postgres', 'sqlite', 'files', 'path'] as const;
 export type BackupSourceKind = (typeof BACKUP_SOURCE_KINDS)[number];
 
 /** Eine zu sichernde Quelle eines Projekts. `config` ist je nach `kind` fest umrissen (siehe normalizeBackupSources). */
@@ -24,8 +24,12 @@ export interface BackupSchedule {
   every_hours: number;
 }
 
+/** `versions`: jeder Lauf ist ein eigenes Backup; `sync`: eine Kopie der Dateien, die jeder Lauf auf den aktuellen Stand bringt. */
+export const BACKUP_MODES = ['versions', 'sync'] as const;
+export type BackupMode = (typeof BACKUP_MODES)[number];
+
 export interface BackupRetention {
-  /** Backups, die älter sind, werden gelöscht … */
+  /** Backups, die älter sind, werden gelöscht (0 = es zählt nur die Anzahl) … */
   keep_days: number;
   /** … aber es bleiben immer mindestens so viele (die neuesten) erhalten. */
   keep_min: number;
@@ -86,6 +90,13 @@ function strList(v: unknown, field: string, maxItems: number, maxLen: number): s
   return v.map((x) => str(x, field, maxLen));
 }
 
+/** Ausnahmen gelten für Datei- und Ordnernamen an jeder Stelle (`*` und `?` erlaubt), nicht für Pfade. */
+function excludeName(name: string): string {
+  const n = name.trim();
+  if (/[\\/[\]\0\r\n]/.test(n) || /^\*+$/.test(n)) throw new AppError('VALIDATION', `Ausnahme „${name}“: bitte nur einen Namen oder ein Muster wie *.tmp angeben, keinen Pfad`);
+  return n;
+}
+
 /** Prüft/normalisiert die Quellenliste eines Backup-Jobs. Unbekannte Konfigurationsfelder werden verworfen. */
 export function normalizeBackupSources(input: unknown): BackupSource[] {
   if (!Array.isArray(input)) throw new AppError('VALIDATION', 'sources muss eine Liste sein');
@@ -126,6 +137,9 @@ export function normalizeBackupSources(input: unknown): BackupSource[] {
         break;
       case 'files':
         config = { path: str(c.path, 'path', 500), exclude: strList(c.exclude, 'exclude', 50, 200) };
+        break;
+      case 'path':
+        config = { path: str(c.path, 'path', 500).trim(), include_all: c.include_all === true, exclude: strList(c.exclude, 'exclude', 50, 200).map(excludeName) };
         break;
     }
     out.push({
@@ -170,7 +184,7 @@ export function normalizeBackupSchedule(input: unknown): BackupSchedule {
 export function normalizeBackupRetention(input: unknown): BackupRetention {
   const r = (input ?? {}) as Record<string, unknown>;
   return {
-    keep_days: intIn(r.keep_days ?? DEFAULT_BACKUP_RETENTION.keep_days, 1, 3650, 'keep_days'),
+    keep_days: intIn(r.keep_days ?? DEFAULT_BACKUP_RETENTION.keep_days, 0, 3650, 'keep_days'),
     keep_min: intIn(r.keep_min ?? DEFAULT_BACKUP_RETENTION.keep_min, 1, 1000, 'keep_min'),
   };
 }
@@ -241,6 +255,18 @@ export interface BackupBundleInfo {
   verify?: { ok: boolean; problems: string[] };
 }
 
+/** Ergebnis eines Sync-Laufs. `problems` nennt die ersten Dateien, die nicht gesichert werden konnten. */
+export interface SyncResult {
+  files: number;
+  bytes: number;
+  copied: number;
+  copied_bytes: number;
+  links: number;
+  problem_count: number;
+  problems: string[];
+}
+export const MAX_SYNC_PROBLEMS = 20;
+
 /** Meldung des Agenten an den Server (Fortschritt, Ergebnis, Ordner-Scan, Restore). */
 export interface BackupReport {
   job_id: string;
@@ -256,6 +282,8 @@ export interface BackupReport {
   error?: string;
   /** scan: alle gefundenen Backups; run: nur das neue */
   bundles?: BackupBundleInfo[];
+  /** run im Modus „sync“ */
+  sync?: SyncResult;
   /** durch die Aufbewahrung gelöschte Backups */
   deleted?: string[];
 }

@@ -7,6 +7,7 @@ import {
   implicitSecretCapabilities,
   isSecretCapability,
 } from '@devdeck/shared';
+import type { ProjectKind } from '@devdeck/shared';
 import type { Database } from '../db/database.js';
 import { bearerToken, param, parseCookies } from '../http.js';
 import { findValidSession } from './sessions.js';
@@ -55,6 +56,7 @@ export interface ProjectRecord {
   updated_at: string;
   archived_at: string | null;
   claude_hooks: number;
+  kind: ProjectKind;
 }
 
 declare module 'express-serve-static-core' {
@@ -137,7 +139,7 @@ export function loadProject(db: Database, projectId: string): ProjectRecord | nu
   return (
     db.get<ProjectRecord>(
       `SELECT id, name, slug, description, repo_remote, default_branch,
-              created_at, updated_at, archived_at, claude_hooks
+              created_at, updated_at, archived_at, claude_hooks, kind
        FROM projects WHERE id = ? AND deleted_at IS NULL`,
       projectId,
     ) ?? null

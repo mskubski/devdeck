@@ -154,7 +154,7 @@ export function machineProjectRoutes(ctx: AppContext): Router {
       const projects = db.all<{ id: string; name: string; slug: string; role: ProjectRole; repo_remote: string | null; default_branch: string | null }>(
         `SELECT p.id, p.name, p.slug, p.repo_remote, p.default_branch, COALESCE(pm.role, 'owner') AS role
          FROM projects p LEFT JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = ?
-         WHERE p.deleted_at IS NULL AND p.archived_at IS NULL AND (pm.user_id IS NOT NULL OR ?) ORDER BY p.name COLLATE NOCASE`,
+         WHERE p.deleted_at IS NULL AND p.archived_at IS NULL AND p.kind = 'coding' AND (pm.user_id IS NOT NULL OR ?) ORDER BY p.name COLLATE NOCASE`,
         user.id, admin ? 1 : 0,
       );
       const workspaces = db.all<WorkspaceRow>('SELECT * FROM workspaces WHERE machine_id = ? ORDER BY created_at', machine.id);
@@ -186,6 +186,7 @@ export function machineProjectRoutes(ctx: AppContext): Router {
       assertMachineUsable(db, machineId, project.id, req.user!);
       const machine = loadMachine(machineId);
       assertSupported(machine);
+      if (project.kind !== 'coding') throw new AppError('VALIDATION', '„Nur Backup“-Projekte haben keinen Quellcode zum Herunterladen');
       if (project.archived_at) throw new AppError('VALIDATION', 'Archivierte Projekte lassen sich nicht einrichten');
       if (!ownerRole(db, machine.owner_user_id, project.id)) {
         throw new AppError('VALIDATION', 'Der Besitzer dieser Maschine ist kein Mitglied des Projekts – bitte zuerst im Projekt unter „Mitglieder“ hinzufügen');

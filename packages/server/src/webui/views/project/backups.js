@@ -3,11 +3,13 @@ import { replicaModal, replicaStatusHtml } from '../../lib/replica.js';
 import { $, $$, esc, badge, fmtDate, toast, confirmModal, closeModal, openModal, setModalError, refreshLater } from '../../lib/ui.js';
 import { roleAtLeast } from '../../lib/roles.js';
 import { icon } from '../../lib/icons.js';
+import { isBackupProject } from '../../lib/projectKind.js';
+import { WEEKDAYS } from './backupText.js';
+import { pathJobModal } from './pathBackup.js';
 
 /** Muss exakt dem Text des Servers entsprechen (RESTORE_CONFIRM_PHRASE). */
 const RESTORE_PHRASE = 'Restore starten';
-const WEEKDAYS = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
-const KIND_LABEL = { supabase: 'Supabase', postgres: 'PostgreSQL', sqlite: 'SQLite', files: 'Ordner' };
+const KIND_LABEL = { supabase: 'Supabase', postgres: 'PostgreSQL', sqlite: 'SQLite', files: 'Ordner', path: 'Pfad' };
 
 function fmtBytes(n) {
   if (n == null) return '–';
@@ -24,9 +26,15 @@ function scheduleText(s) {
   return `alle ${s.every_hours} Stunden`;
 }
 
+const n = (v) => Number(v ?? 0).toLocaleString('de-DE');
+
 function contentText(b) {
   const s = b.summary || {};
   const parts = [];
+  if (s.sync) {
+    parts.push(`${n(s.sync.files)} Dateien, davon ${n(s.sync.copied)} neu oder geändert (${fmtBytes(s.sync.copied_bytes)})`);
+    if (s.sync.links) parts.push(`${n(s.sync.links)} Verknüpfungen ausgelassen`);
+  }
   if (s.tables != null) parts.push(`${s.tables} Tabellen`);
   if (s.rows != null) parts.push(`${Number(s.rows).toLocaleString('de-DE')} Zeilen`);
   if (s.storage_files != null) parts.push(`${s.storage_files} Dateien im Storage`);
@@ -45,7 +53,8 @@ function statusBadge(b) {
 const TRIGGER_LABEL = { manual: 'manuell', schedule: 'Zeitplan', 'restore-safety': 'vor Restore', discovered: 'vorhanden' };
 
 function backupRows(job, canEdit, canRestore) {
-  if (job.backups.length === 0) return `<tr><td colspan="6"><div class="empty-state">Noch keine Backups.</div></td></tr>`;
+  const isSync = job.mode === 'sync';
+  if (job.backups.length === 0) return `<tr><td colspan="7"><div class="empty-state">Noch keine Backups.</div></td></tr>`;
   return job.backups.map((b) => {
     const verify = b.verify
       ? (b.verify.ok ? badge('geprüft', 'ok') : `<span class="badge bad" title="${esc(b.verify.problems.join('\n'))}">Prüfung fehlgeschlagen</span>`)
@@ -53,15 +62,15 @@ function backupRows(job, canEdit, canRestore) {
     const busy = b.status === 'queued' || b.status === 'running';
     return `
       <tr>
-        <td class="text-sm">${esc(b.bundle_name || '…')}<br><span class="muted">${fmtDate(b.created_at)}</span></td>
+        <td class="text-sm">${esc(b.bundle_name || (isSync ? 'Sync' : '…'))}<br><span class="muted">${fmtDate(b.created_at)}</span></td>
         <td>${statusBadge(b)}${busy && b.progress ? `<br><span class="muted text-sm">${esc(b.progress)}</span>` : ''}${b.error ? `<br><span class="error text-sm">${esc(b.error)}</span>` : ''}</td>
         <td class="muted text-sm">${esc(TRIGGER_LABEL[b.trigger] ?? b.trigger)}</td>
         <td class="muted text-sm">${fmtBytes(b.size_bytes)}</td>
-        <td class="muted text-sm">${b.status === 'success' ? contentText(b) : ''}</td>
-        <td>${b.status === 'success' ? verify : ''}</td>
-        <td class="actions">${b.status === 'success' ? `
+        <td class="muted text-sm">${b.status === 'success' || b.summary?.sync ? contentText(b) : ''}</td>
+        ${isSync ? '' : `<td>${b.status === 'success' ? verify : ''}</td>`}
+        <td class="actions">${b.status === 'success' && !isSync ? `
           ${canEdit ? `<button class="btn ghost sm" data-verify="${esc(job.id)}:${esc(b.id)}">Prüfen</button>` : ''}
-          ${canRestore ? `<button class="btn ghost sm danger" data-restore="${esc(job.id)}:${esc(b.id)}">Restore …</button>` : ''}` : ''}</td>
+          ${canRestore && !job.target_machine ? `<button class="btn ghost sm danger" data-restore="${esc(job.id)}:${esc(b.id)}">Restore …</button>` : ''}` : ''}</td>
       </tr>`;
   }).join('');
 }
@@ -76,26 +85,30 @@ function restoresHtml(job) {
 
 function jobCard(job, canEdit, canRestore) {
   const m = job.machine;
+  const t = job.target_machine;
+  const isSync = job.mode === 'sync';
+  const offline = m?.agent_status !== 'online' || (t && t.agent_status !== 'online');
+  const place = t ? `<strong>${esc(t.name)}</strong> ${badge(t.agent_status, t.agent_status)} ` : '';
   const next = job.next_run_at && job.enabled ? fmtDate(job.next_run_at) : '–';
   return `
     <div class="card" data-job="${esc(job.id)}">
       <div class="card-head">
-        <h2>${esc(job.name)} ${job.enabled ? '' : badge('pausiert', 'warn')} ${job.busy ? badge('arbeitet …', 'warn') : ''}</h2>
+        <h2>${esc(job.name)} ${job.sources.some((s) => s.kind === 'path') ? `<span class="badge accent">${icon(isSync ? 'refresh' : 'history', { size: 13 })}${isSync ? 'Sync' : 'Versionen'}</span>` : ''} ${job.enabled ? '' : badge('pausiert', 'warn')} ${job.busy ? badge('arbeitet …', 'warn') : ''}</h2>
         ${canEdit ? `<div class="btn-group">
-          <button class="btn sm" data-run="${esc(job.id)}" ${job.busy || job.machine?.agent_status !== 'online' ? 'disabled' : ''}>${icon('plus', { size: 14 })}Jetzt sichern</button>
-          <button class="btn ghost sm" data-scan="${esc(job.id)}">Ordner neu einlesen</button>
+          <button class="btn sm" data-run="${esc(job.id)}" ${job.busy || offline ? 'disabled' : ''} ${offline ? 'title="Eine beteiligte Maschine ist offline"' : ''}>${icon('plus', { size: 14 })}Jetzt sichern</button>
+          ${isSync ? '' : `<button class="btn ghost sm" data-scan="${esc(job.id)}">Ordner neu einlesen</button>`}
           <button class="btn ghost sm" data-edit="${esc(job.id)}">Bearbeiten</button>
           <button class="btn ghost sm danger" data-delete="${esc(job.id)}">Job löschen</button>
         </div>` : ''}
       </div>
       <p class="text-sm muted">
         Maschine: <strong>${esc(m?.name ?? '?')}</strong> ${m ? badge(m.agent_status, m.agent_status) : ''} ·
-        Ordner: <span class="mono">${esc(job.target_dir)}</span><br>
+        ${t ? 'Ziel' : 'Ordner'}: ${place}<span class="mono">${esc(job.target_dir)}</span><br>
         Zeitplan: ${esc(scheduleText(job.schedule))} (Serverzeit) · nächster Lauf: ${esc(next)} ·
-        Aufbewahrung: ${job.retention.keep_days} Tage, mindestens ${job.retention.keep_min} Backups<br>
-        ${job.stats.count} Backups, ${fmtBytes(job.stats.total_bytes)}${job.stats.newest_success_at ? `, letztes: ${fmtDate(job.stats.newest_success_at)}` : ''}
+        ${isSync ? 'Gelöschte Dateien bleiben im Ziel' : `Aufbewahrung: ${job.retention.keep_days ? `${job.retention.keep_days} Tage, mindestens ${job.retention.keep_min} Backups` : `die letzten ${job.retention.keep_min} Versionen`}`}<br>
+        ${isSync ? '' : `${job.stats.count} Backups, `}${fmtBytes(job.stats.total_bytes)}${job.stats.newest_success_at ? `, letztes: ${fmtDate(job.stats.newest_success_at)}` : ''}
       </p>
-      <div class="text-sm replica-line" style="margin:var(--space-2) 0">
+      ${isSync ? '' : `<div class="text-sm replica-line" style="margin:var(--space-2) 0">
         <strong>Replik:</strong> ${job.replica
           ? `<span class="muted">${esc(job.replica.machine?.name ?? '?')}:</span> <span class="mono">${esc(job.replica.target_dir)}</span> · ${replicaStatusHtml(job.replica)}`
           : '<span class="muted">keine – die Backups liegen nur auf dieser Maschine</span>'}
@@ -104,11 +117,11 @@ function jobCard(job, canEdit, canRestore) {
           ${job.replica ? `<button class="btn ghost sm" data-replica-sync="${esc(job.id)}" ${job.replica.busy ? 'disabled' : ''}>Jetzt abgleichen</button>
           <button class="btn ghost sm danger" data-replica-del="${esc(job.id)}">Replik entfernen</button>` : ''}
         </span>` : ''}
-      </div>
-      <p class="text-sm">${job.sources.map((s) => `<span class="badge ${s.enabled ? 'accent' : ''}" title="${esc(s.config.path || s.config.url_secret || '')}">${esc(KIND_LABEL[s.kind])}: ${esc(s.label)}${s.enabled ? '' : ' (aus)'}</span>`).join(' ')}</p>
+      </div>`}
+      <p class="text-sm">${job.sources.map((s) => `<span class="badge ${s.enabled ? 'accent' : ''}" title="${esc(s.config.path || s.config.url_secret || '')}">${s.kind === 'path' ? `<span class="mono">${esc(s.config.path)}</span>` : `${esc(KIND_LABEL[s.kind])}: ${esc(s.label)}`}${s.enabled ? '' : ' (aus)'}</span>`).join(' ')}</p>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Backup</th><th>Status</th><th>Auslöser</th><th>Größe</th><th>Inhalt</th><th>Prüfung</th><th></th></tr></thead>
+          <thead><tr><th>Backup</th><th>Status</th><th>Auslöser</th><th>Größe</th><th>Inhalt</th>${isSync ? '' : '<th>Prüfung</th>'}<th></th></tr></thead>
           <tbody>${backupRows(job, canEdit, canRestore)}</tbody>
         </table>
       </div>
@@ -121,14 +134,22 @@ export async function renderBackups(el, project) {
   const canRestore = roleAtLeast(project.role, 'owner');
   const jobs = await get(`/api/projects/${project.id}/backup-jobs`);
   const reload = () => renderBackups(el, project);
+  const onlyBackup = isBackupProject(project);
+  const editJob = onlyBackup ? pathJobModal : jobModal;
 
   el.innerHTML = `
     <div class="card">
       <div class="card-head">
-        <h2>Backups dieses Projekts</h2>
+        <h2>${onlyBackup ? 'Dateien und Ordner sichern' : 'Backups dieses Projekts'}</h2>
         ${canEdit ? `<button class="btn" id="btn-new-job">${icon('plus')}Backup einrichten</button>` : ''}
       </div>
+      ${onlyBackup ? `<p class="text-sm muted">
+        Sichert jede Datei und jeden Ordner deiner Maschinen in einen anderen Ordner oder auf eine andere Maschine – nach Zeitplan oder per „Jetzt sichern“.
+        <strong>Versionen</strong> behalten die letzten Stände als Archiv, <strong>Sync</strong> hält eine Kopie aktuell. Gesperrt sind nur System- und Schlüsselordner (z. B. Windows, .ssh) und ganze Laufwerke.
+      </p>
       <p class="text-sm muted">
+        <strong>Zurückholen:</strong> Versionen auf derselben Maschine per „Restore …“ (nur Projekt-Owner). Bei Sync und bei einem Ziel auf einer anderen Maschine kopierst du die Dateien von Hand aus dem Zielordner zurück.
+      </p>` : `<p class="text-sm muted">
         DevDeck erkennt automatisch, was zu sichern ist (Datenbank und Storage aus den Vault-Secrets, SQLite-Dateien, Datenordner),
         legt die Backups auf einer beliebigen eingetragenen Maschine ab, führt sie nach Zeitplan aus und räumt nach der eingestellten Aufbewahrung auf.
         Bereits vorhandene Backups im Zielordner werden erkannt und übernommen.
@@ -136,11 +157,11 @@ export async function renderBackups(el, project) {
       <p class="text-sm muted">
         <strong>Restore</strong> ist nur für Projekt-Owner möglich, nur hier in der Web-Oberfläche, mit zusätzlicher Abfrage und der Eingabe von
         „${RESTORE_PHRASE}“. Vorher wird automatisch ein Sicherheits-Backup des aktuellen Zustands erstellt. System-Backups (DevDeck selbst): Menü „Backups“.
-      </p>
+      </p>`}
     </div>
     ${jobs.map((j) => jobCard(j, canEdit, canRestore)).join('') || '<div class="card"><div class="empty-state">Noch kein Backup eingerichtet.</div></div>'}`;
 
-  $('#btn-new-job', el)?.addEventListener('click', () => jobModal(project, null, reload));
+  $('#btn-new-job', el)?.addEventListener('click', () => editJob(project, null, reload));
   const find = (id) => jobs.find((j) => j.id === id);
   const act = async (fn, okText) => {
     try {
@@ -184,7 +205,7 @@ export async function renderBackups(el, project) {
     });
     if (ok) act(() => del(`/api/projects/${project.id}/backup-jobs/${job.id}/replica`, { confirm: true }), 'Replik entfernt');
   }));
-  $$('[data-edit]', el).forEach((b) => b.addEventListener('click', () => jobModal(project, find(b.dataset.edit), reload)));
+  $$('[data-edit]', el).forEach((b) => b.addEventListener('click', () => editJob(project, find(b.dataset.edit), reload)));
   $$('[data-delete]', el).forEach((b) => b.addEventListener('click', async () => {
     const job = find(b.dataset.delete);
     const ok = await confirmModal({
@@ -309,10 +330,10 @@ async function jobModal(project, job, onDone) {
         <label data-sch="interval">Alle … Stunden <input name="every_hours" type="number" min="1" max="720" value="${sch.every_hours}" /></label>
       </div>
       <div class="grid cols-2">
-        <label>Backups aufbewahren (Tage) <input name="keep_days" type="number" min="1" max="3650" value="${ret.keep_days}" /></label>
+        <label>Backups aufbewahren (Tage) <input name="keep_days" type="number" min="0" max="3650" value="${ret.keep_days}" /></label>
         <label>Mindestens behalten (Anzahl) <input name="keep_min" type="number" min="1" max="1000" value="${ret.keep_min}" /></label>
       </div>
-      <p class="text-sm muted">Ältere Backups werden nach einem erfolgreichen Lauf gelöscht – die neuesten „Mindestens behalten“ bleiben immer erhalten.
+      <p class="text-sm muted">Ältere Backups werden nach einem erfolgreichen Lauf gelöscht – die neuesten „Mindestens behalten“ bleiben immer erhalten. 0 Tage = es zählt nur die Anzahl.
         Das gilt auch für bereits vorhandene Backups im Ordner.</p>
       <label class="checkbox-row"><input type="checkbox" name="enabled" ${job && !job.enabled ? '' : 'checked'} /> Job aktiv (Zeitplan läuft)</label>
       <p class="error" id="modal-error"></p>

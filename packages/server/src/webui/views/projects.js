@@ -2,6 +2,7 @@ import { get, post, del } from '../lib/api.js';
 import { $, $$, esc, fmtDate, toast, confirmModal, openModal, closeModal, setModalError } from '../lib/ui.js';
 import { state } from '../lib/api.js';
 import { icon } from '../lib/icons.js';
+import { kindBadge, kindChoice, isBackupProject } from '../lib/projectKind.js';
 import { appsCell } from './project/apps.js';
 
 const MON_LABEL = { ok: 'OK', warn: 'Warnung', error: 'Ausfall', unknown: 'unbekannt' };
@@ -25,11 +26,12 @@ export async function renderProjects(el) {
   const rows = projects.map((p) => `
     <tr>
       <td><a class="link" href="#/projects/${esc(p.id)}">${esc(p.name)}</a></td>
+      <td>${kindBadge(p.kind)}</td>
       <td><span class="badge accent">${esc(p.role || 'member')}</span></td>
       <td class="muted">${esc(p.description || '–')}</td>
       <td class="muted mono text-sm">${esc(p.repo_remote || '–')}</td>
       <td class="muted text-sm">${fmtDate(p.created_at)}</td>
-      <td>${appsCell(p)}</td>
+      <td>${isBackupProject(p) ? '<span class="muted text-sm">–</span>' : appsCell(p)}</td>
       <td>${monitoringCell(p)}</td>
     </tr>`).join('');
 
@@ -37,15 +39,15 @@ export async function renderProjects(el) {
     <div class="page-head">
       <div>
         <h1>Projekte</h1>
-        <p class="lede">Zentrale Projektübersicht – Tasks, Sessions, Secrets und Workspaces findest du im jeweiligen Projekt.</p>
+        <p class="lede">Zentrale Projektübersicht – „Coding“ für Quellcode, Tasks und Sessions, „Nur Backup“ für die Sicherung beliebiger Dateien und Ordner.</p>
       </div>
       ${state.user.system_role === 'admin' ? '<div class="page-actions"><button class="btn" id="btn-new-project">' + icon('plus') + 'Neues Projekt</button></div>' : ''}
     </div>
     <div class="card">
       <div class="table-wrap">
         <table>
-          <thead><tr><th>Name</th><th>Rolle</th><th>Beschreibung</th><th>Repository</th><th>Erstellt</th><th>Apps</th><th>Monitoring</th></tr></thead>
-          <tbody>${rows || '<tr><td colspan="7"><div class="empty-state"><div class="icon">' + icon('folder', { size: 32 }) + '</div>Noch keine Projekte.</div></td></tr>'}</tbody>
+          <thead><tr><th>Name</th><th>Art</th><th>Rolle</th><th>Beschreibung</th><th>Repository</th><th>Erstellt</th><th>Apps</th><th>Monitoring</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="8"><div class="empty-state"><div class="icon">' + icon('folder', { size: 32 }) + '</div>Noch keine Projekte.</div></td></tr>'}</tbody>
         </table>
       </div>
     </div>
@@ -69,9 +71,10 @@ export async function renderProjects(el) {
     <div class="card" id="new-project-card">
       <div class="card-head"><h2>Projekt anlegen</h2></div>
       <form id="newproject">
+        ${kindChoice()}
         <div class="field-row">
           <label>Name <input name="name" required /></label>
-          <label>Git-Remote <input name="repo_remote" placeholder="https://github.com/..." /></label>
+          <label data-coding>Git-Remote <input name="repo_remote" placeholder="https://github.com/..." /></label>
         </div>
         <label>Beschreibung
           <textarea name="description" rows="2" maxlength="4000"></textarea>
@@ -120,9 +123,13 @@ export async function renderProjects(el) {
 
   const form = $('#newproject', el);
   if (form) {
+    const syncKind = () => $$('[data-coding]', form).forEach((n) => { n.style.display = form.elements.kind.value === 'coding' ? '' : 'none'; });
+    form.addEventListener('change', syncKind);
+    syncKind();
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       const fd = new FormData(form);
+      if (fd.get('kind') === 'backup') fd.delete('repo_remote');
       try {
         const project = await post('/api/projects', Object.fromEntries(fd));
         toast(`Projekt „${project.name}“ angelegt`, 'success');

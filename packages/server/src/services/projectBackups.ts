@@ -1,33 +1,46 @@
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   AppError,
+  BACKUP_MODES,
   RESTORE_CONFIRM_PHRASE,
   agentSupportsAction,
+  backupSourceProblem,
   isBackupDue,
+  isPathWithin,
   nextScheduledRun,
   normalizeBackupRetention,
   normalizeBackupSchedule,
   normalizeBackupSources,
+  syncRootName,
+  syncTargetProblem,
   type BackupBundleInfo,
+  type BackupMode,
   type BackupReport,
   type BackupRetention,
   type BackupSchedule,
   type BackupSource,
+  type ProjectKind,
+  type SyncResult,
 } from '@devdeck/shared';
 import type { AppContext } from '../context.js';
 import type { MachineRecord } from '../auth/middleware.js';
 import { audit } from './audit.js';
 import { enqueueCommand } from './provisioning.js';
-import { assertFolderFree, folderKey } from './backupFolders.js';
-import { assertMachineBindable, assertSafeBackupDir, assertSourcePathsAllowed } from './machineBinding.js';
+import { assertFolderFree, folderKey, folderUsers } from './backupFolders.js';
+import { endTransfer, startTransfer, sweepTransfers } from './backupTransfers.js';
+import { assertMachineBindable, assertMachineOwned, assertSafeBackupDir, assertSourcePathsAllowed } from './machineBinding.js';
 import { getReplica, replicaDto, requestReplicaSync } from './backupReplicas.js';
 
 export interface JobRow {
   id: string;
   project_id: string;
   name: string;
+  /** Maschine, die sichert (liest die Quellen) */
   machine_id: string;
+  /** Maschine mit dem Zielordner; NULL = dieselbe */
+  target_machine_id: string | null;
+  mode: BackupMode;
   target_dir: string;
   sources_json: string;
   schedule_json: string;
@@ -102,11 +115,11 @@ function loadMachine(ctx: AppContext, machineId: string): MachineRecord {
 }
 
 /** Die Maschine muss online sein und ein Agent-Release mit Backup-Funktionen haben. */
-function assertMachineReady(machine: MachineRecord, action: 'backup.run' | 'backup.scan' | 'backup.restore' | 'backup.detect', needOnline: boolean): void {
+function assertMachineReady(machine: MachineRecord, action: 'backup.run' | 'backup.scan' | 'backup.restore' | 'backup.detect' | 'backup.receive', needOnline: boolean): void {
   if (!agentSupportsAction(machine.agent_version, action)) {
     throw new AppError(
       'VALIDATION',
-      `Der Agent auf „${machine.name}“ (Version ${machine.agent_version ?? 'unbekannt'}) kennt die Backup-Funktionen noch nicht. ` +
+      `Der Agent auf „${machine.name}“ (Version ${machine.agent_version ?? 'unbekannt'}) kennt ${action === 'backup.receive' ? 'diese Art von Backup' : 'die Backup-Funktionen'} noch nicht. ` +
         'Bitte zuerst aktualisieren: System → „Server aktualisieren“ (mit „Agents mit aktualisieren“) oder Maschinen → „Agent updaten“.',
     );
   }
@@ -128,6 +141,9 @@ function validateTargetDir(machine: MachineRecord, dir: unknown): string {
 export interface JobInput {
   name?: unknown;
   machine_id?: unknown;
+  /** leer = Ziel auf derselben Maschine (nur „Nur Backup“-Projekte) */
+  target_machine_id?: unknown;
+  mode?: unknown;
   target_dir?: unknown;
   sources?: unknown;
   schedule?: unknown;
@@ -140,29 +156,100 @@ function jobName(v: unknown): string {
   return v.trim();
 }
 
+/** Maschine, auf der die Backups eines Jobs liegen. */
+const storageMachineId = (job: JobRow): string => job.target_machine_id ?? job.machine_id;
+
+export const projectKind = (ctx: AppContext, projectId: string): ProjectKind =>
+  ctx.db.get<{ kind: ProjectKind }>('SELECT kind FROM projects WHERE id = ?', projectId)?.kind ?? 'coding';
+
+const targetMachineInput = (v: unknown, sourceId: string): string | null => (typeof v !== 'string' || v === '' || v === sourceId ? null : v);
+
+interface JobPlan {
+  mode: BackupMode;
+  machine: MachineRecord;
+  storage: MachineRecord;
+  targetDir: string;
+  sources: BackupSource[];
+  retention: BackupRetention;
+}
+
+/** Regeln, die von der Projektart abhängen: „Nur Backup“ sichert beliebige Pfade, Coding-Projekte wie bisher Datenquellen des Projekts. */
+function assertPlanAllowed(ctx: AppContext, projectId: string, plan: JobPlan, actor: Actor): void {
+  const { machine, storage, sources } = plan;
+  if (projectKind(ctx, projectId) !== 'backup') {
+    if (plan.mode !== 'versions' || storage.id !== machine.id) throw new AppError('VALIDATION', 'Sync und ein Ziel auf einer anderen Maschine gibt es nur in „Nur Backup“-Projekten');
+    if (sources.some((s) => s.kind === 'path')) throw new AppError('VALIDATION', 'Beliebige Dateien und Ordner lassen sich nur in „Nur Backup“-Projekten sichern');
+    assertSourcePathsAllowed(ctx, projectId, machine, sources);
+    // Ältere Agents lehnen „nur nach Anzahl“ ab
+    if (plan.retention.keep_days === 0) assertMachineReady(machine, 'backup.receive', false);
+    return;
+  }
+  assertMachineOwned(ctx, machine.id, actor);
+  assertMachineOwned(ctx, storage.id, actor);
+  assertMachineReady(machine, 'backup.receive', false);
+  assertMachineReady(storage, 'backup.receive', false);
+  const names = new Set<string>();
+  for (const s of sources) {
+    if (s.kind !== 'path') throw new AppError('VALIDATION', '„Nur Backup“-Projekte sichern Dateien und Ordner – andere Quellen gehören in ein Coding-Projekt');
+    const file = String(s.config.path);
+    const problem = backupSourceProblem(machine.platform, file);
+    if (problem) throw new AppError('VALIDATION', problem);
+    if (storage.id === machine.id && (isPathWithin(machine.platform, file, plan.targetDir) || (plan.mode === 'sync' && isPathWithin(machine.platform, plan.targetDir, file)))) {
+      throw new AppError('VALIDATION', `Quelle „${file}“ und Zielordner liegen ineinander – bitte einen anderen Zielordner wählen`);
+    }
+    const root = syncRootName(machine.platform, file).toLowerCase();
+    if (plan.mode === 'sync' && names.has(root)) throw new AppError('VALIDATION', `Zwei Quellen heißen „${root}“ – bei Sync bitte ein eigenes Backup je Quelle anlegen`);
+    names.add(root);
+  }
+  const target = plan.mode === 'sync' ? syncTargetProblem(storage.platform, plan.targetDir) : null;
+  if (target) throw new AppError('VALIDATION', target);
+}
+
+/**
+ * Pfad-Quellen bekommen ihre Kennung aus dem Pfad: Die Archive heißen danach, und ein geänderter Pfad darf nie das Archiv
+ * eines anderen Ordners beim Restore treffen.
+ */
+function readSources(machine: MachineRecord, input: unknown): BackupSource[] {
+  const sources = normalizeBackupSources(input).map((s) => {
+    if (s.kind !== 'path') return s;
+    const key = folderKey(machine.platform, String(s.config.path));
+    return { ...s, id: `p-${createHash('sha256').update(key).digest('hex').slice(0, 16)}`, label: (syncRootName(machine.platform, String(s.config.path)) || 'Pfad').slice(0, 120) };
+  });
+  if (new Set(sources.map((s) => s.id)).size < sources.length) throw new AppError('VALIDATION', 'Eine Datei oder ein Ordner steht doppelt in der Liste');
+  return sources;
+}
+
+function jobMode(v: unknown): BackupMode {
+  if (!(BACKUP_MODES as readonly unknown[]).includes(v)) throw new AppError('VALIDATION', 'Modus muss versions oder sync sein');
+  return v as BackupMode;
+}
+
 export function createJob(ctx: AppContext, projectId: string, input: JobInput, actor: Actor): JobRow {
   const machine = loadMachine(ctx, String(input.machine_id ?? ''));
   assertMachineBindable(ctx, machine.id, projectId, actor);
+  const targetMachineId = targetMachineInput(input.target_machine_id, machine.id);
+  const storage = targetMachineId ? loadMachine(ctx, targetMachineId) : machine;
+  const mode = jobMode(input.mode ?? 'versions');
   const name = jobName(input.name ?? 'Standard');
-  const sources = normalizeBackupSources(input.sources);
-  assertSourcePathsAllowed(ctx, projectId, machine, sources);
+  const sources = readSources(machine, input.sources);
   const schedule = normalizeBackupSchedule(input.schedule);
   const retention = normalizeBackupRetention(input.retention);
-  const targetDir = validateTargetDir(machine, input.target_dir);
+  const targetDir = validateTargetDir(storage, input.target_dir);
+  assertPlanAllowed(ctx, projectId, { mode, machine, storage, targetDir, sources, retention }, actor);
   if (ctx.db.get('SELECT 1 FROM backup_jobs WHERE project_id = ? AND name = ?', projectId, name)) {
     throw new AppError('CONFLICT', 'Ein Job mit diesem Namen existiert bereits');
   }
-  assertFolderFree(ctx, machine, targetDir, { type: 'job', key: '' });
+  assertFolderFree(ctx, storage, targetDir, { type: 'job', key: '' });
   const id = randomUUID();
   const now = new Date().toISOString();
   // Ein neuer Job löst nicht sofort einen geplanten Lauf aus: der Zeitplan beginnt jetzt.
   ctx.db.run(
-    `INSERT INTO backup_jobs (id, project_id, name, machine_id, target_dir, sources_json, schedule_json, retention_json,
+    `INSERT INTO backup_jobs (id, project_id, name, machine_id, target_machine_id, mode, target_dir, sources_json, schedule_json, retention_json,
                               enabled, last_triggered_at, created_by, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
-    id, projectId, name, machine.id, targetDir, JSON.stringify(sources), JSON.stringify(schedule), JSON.stringify(retention), now, actor.id, now, now,
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`,
+    id, projectId, name, machine.id, targetMachineId, mode, targetDir, JSON.stringify(sources), JSON.stringify(schedule), JSON.stringify(retention), now, actor.id, now, now,
   );
-  audit(ctx.db, { actor_type: actor.type, actor_id: actor.id, actor_label: actor.label, action: 'project.backup.job.create', project_id: projectId, machine_id: machine.id, target_type: 'backup_job', target_id: id, result: 'success', detail: { name, target_dir: targetDir, sources: sources.map((s) => s.kind) } });
+  audit(ctx.db, { actor_type: actor.type, actor_id: actor.id, actor_label: actor.label, action: 'project.backup.job.create', project_id: projectId, machine_id: machine.id, target_type: 'backup_job', target_id: id, result: 'success', detail: { name, mode, target_dir: targetDir, ...(targetMachineId ? { target_machine: storage.name } : {}), sources: sources.map((s) => (s.kind === 'path' ? String(s.config.path) : s.kind)) } });
   return getJob(ctx, projectId, id);
 }
 
@@ -171,24 +258,34 @@ export function updateJob(ctx: AppContext, projectId: string, jobId: string, inp
   const machine = loadMachine(ctx, input.machine_id === undefined ? job.machine_id : String(input.machine_id));
   if (machine.id !== job.machine_id) assertMachineBindable(ctx, machine.id, projectId, actor);
   const name = input.name === undefined ? job.name : jobName(input.name);
-  const sources = input.sources === undefined ? parse<BackupSource[]>(job.sources_json, []) : normalizeBackupSources(input.sources);
-  if (input.sources !== undefined || machine.id !== job.machine_id) assertSourcePathsAllowed(ctx, projectId, machine, sources);
+  const sources = input.sources === undefined ? parse<BackupSource[]>(job.sources_json, []) : readSources(machine, input.sources);
   const schedule = input.schedule === undefined ? parse<BackupSchedule>(job.schedule_json, normalizeBackupSchedule({ mode: 'off' })) : normalizeBackupSchedule(input.schedule);
   const retention = input.retention === undefined ? parse<BackupRetention>(job.retention_json, normalizeBackupRetention({})) : normalizeBackupRetention(input.retention);
-  const targetDir = input.target_dir === undefined && machine.id === job.machine_id ? job.target_dir : validateTargetDir(machine, input.target_dir ?? job.target_dir);
-  if (machine.id !== job.machine_id || folderKey(machine.platform, targetDir) !== folderKey(machine.platform, job.target_dir)) {
-    assertFolderFree(ctx, machine, targetDir, { type: 'job', key: jobId });
+  const targetMachineId = targetMachineInput(input.target_machine_id === undefined ? job.target_machine_id : input.target_machine_id, machine.id);
+  const storage = targetMachineId ? loadMachine(ctx, targetMachineId) : machine;
+  const mode = input.mode === undefined ? job.mode : jobMode(input.mode);
+  const targetDir = input.target_dir === undefined && storage.id === storageMachineId(job) ? job.target_dir : validateTargetDir(storage, input.target_dir ?? job.target_dir);
+  const moved = storage.id !== storageMachineId(job) || folderKey(storage.platform, targetDir) !== folderKey(storage.platform, job.target_dir);
+  if (input.sources !== undefined || input.retention !== undefined || machine.id !== job.machine_id || moved || mode !== job.mode) {
+    assertPlanAllowed(ctx, projectId, { mode, machine, storage, targetDir, sources, retention }, actor);
+  }
+  if (moved) assertFolderFree(ctx, storage, targetDir, { type: 'job', key: jobId });
+  if (mode !== job.mode && !moved) throw new AppError('VALIDATION', 'Beim Wechsel zwischen Versionen und Sync bitte einen neuen Zielordner angeben');
+  if ((moved || mode !== job.mode || machine.id !== job.machine_id) && activeRun(ctx, jobId)) throw new AppError('CONFLICT', 'Gerade läuft ein Backup – bitte warten, bis es fertig ist');
+  const replica = getReplica(ctx, 'job', jobId);
+  if (replica && (mode === 'sync' || replica.machine_id === storage.id)) {
+    throw new AppError('CONFLICT', mode === 'sync' ? 'Dieses Backup hat eine Replik. Sie gibt es nur mit Versionen – bitte zuerst die Replik entfernen' : 'Auf dieser Maschine liegt schon die Replik dieses Backups – bitte zuerst die Replik entfernen');
   }
   if (name !== job.name && ctx.db.get('SELECT 1 FROM backup_jobs WHERE project_id = ? AND name = ? AND id <> ?', projectId, name, jobId)) {
     throw new AppError('CONFLICT', 'Ein Job mit diesem Namen existiert bereits');
   }
   const enabled = input.enabled === undefined ? job.enabled : input.enabled === false || input.enabled === 0 ? 0 : 1;
   ctx.db.run(
-    `UPDATE backup_jobs SET name = ?, machine_id = ?, target_dir = ?, sources_json = ?, schedule_json = ?, retention_json = ?, enabled = ?, updated_at = ?
+    `UPDATE backup_jobs SET name = ?, machine_id = ?, target_machine_id = ?, mode = ?, target_dir = ?, sources_json = ?, schedule_json = ?, retention_json = ?, enabled = ?, updated_at = ?
      WHERE id = ?`,
-    name, machine.id, targetDir, JSON.stringify(sources), JSON.stringify(schedule), JSON.stringify(retention), enabled, new Date().toISOString(), jobId,
+    name, machine.id, targetMachineId, mode, targetDir, JSON.stringify(sources), JSON.stringify(schedule), JSON.stringify(retention), enabled, new Date().toISOString(), jobId,
   );
-  audit(ctx.db, { actor_type: actor.type, actor_id: actor.id, actor_label: actor.label, action: 'project.backup.job.update', project_id: projectId, machine_id: machine.id, target_type: 'backup_job', target_id: jobId, result: 'success', detail: { name, target_dir: targetDir } });
+  audit(ctx.db, { actor_type: actor.type, actor_id: actor.id, actor_label: actor.label, action: 'project.backup.job.update', project_id: projectId, machine_id: machine.id, target_type: 'backup_job', target_id: jobId, result: 'success', detail: { name, mode, target_dir: targetDir, ...(sources.some((s) => s.kind === 'path') ? { sources: sources.map((s) => String(s.config.path)) } : {}) } });
   return getJob(ctx, projectId, jobId);
 }
 
@@ -209,7 +306,9 @@ function activeRun(ctx: AppContext, jobId: string): boolean {
 /** Backup anstoßen (Agent führt aus). Liefert die Lauf-ID. */
 export function startRun(ctx: AppContext, job: JobRow, trigger: 'manual' | 'schedule', actor: Actor): string {
   const machine = loadMachine(ctx, job.machine_id);
-  assertMachineReady(machine, 'backup.run', true);
+  const plain = job.mode === 'versions' && !job.target_machine_id && !parse<BackupSource[]>(job.sources_json, []).some((s) => s.kind === 'path');
+  assertMachineReady(machine, plain ? 'backup.run' : 'backup.receive', true);
+  if (job.target_machine_id) assertMachineReady(loadMachine(ctx, job.target_machine_id), 'backup.receive', true);
   if (activeRun(ctx, job.id)) throw new AppError('CONFLICT', 'Für diesen Job läuft bereits ein Backup oder Restore');
   const runId = randomUUID();
   const now = new Date().toISOString();
@@ -221,7 +320,8 @@ export function startRun(ctx: AppContext, job: JobRow, trigger: 'manual' | 'sche
     );
     ctx.db.run('UPDATE backup_jobs SET last_triggered_at = ? WHERE id = ?', now, job.id);
   });
-  enqueueCommand(ctx.db, {
+  if (job.target_machine_id) startTransfer(ctx, job, runId, actor.id, trigger);
+  else enqueueCommand(ctx.db, {
     machineId: machine.id,
     action: 'backup.run',
     payload: {
@@ -230,6 +330,7 @@ export function startRun(ctx: AppContext, job: JobRow, trigger: 'manual' | 'sche
       target_dir: job.target_dir,
       sources: parse(job.sources_json, []),
       retention: parse(job.retention_json, {}),
+      ...(job.mode === 'sync' ? { mode: job.mode } : {}),
       trigger,
     },
     requestedBy: actor.id,
@@ -241,7 +342,8 @@ export function startRun(ctx: AppContext, job: JobRow, trigger: 'manual' | 'sche
 
 /** Backup-Ordner auf der Maschine einlesen (vorhandene Backups erkennen) und optional ein Backup prüfen. */
 export function requestScan(ctx: AppContext, job: JobRow, requestedBy: string | null, verifyBundle?: string): string {
-  const machine = loadMachine(ctx, job.machine_id);
+  if (job.mode === 'sync') throw new AppError('CONFLICT', 'Bei Sync gibt es keine einzelnen Backups zum Einlesen oder Prüfen');
+  const machine = loadMachine(ctx, storageMachineId(job));
   assertMachineReady(machine, 'backup.scan', false);
   return enqueueCommand(ctx.db, {
     machineId: machine.id,
@@ -266,6 +368,7 @@ export interface RestoreRequest {
 export function startRestore(ctx: AppContext, req: RestoreRequest): string {
   const { job, backup, user } = req;
   if (backup.status !== 'success' || !backup.bundle_name) throw new AppError('CONFLICT', 'Nur erfolgreiche Backups lassen sich wiederherstellen');
+  if (job.target_machine_id) throw new AppError('CONFLICT', 'Dieses Backup liegt auf einer anderen Maschine – bitte die Dateien von dort zurückkopieren');
   const machine = loadMachine(ctx, job.machine_id);
   assertMachineReady(machine, 'backup.restore', true);
   if (activeRun(ctx, job.id)) throw new AppError('CONFLICT', 'Für diesen Job läuft bereits ein Backup oder Restore');
@@ -339,6 +442,41 @@ function cleanBundles(v: unknown): BackupBundleInfo[] {
   return out;
 }
 
+function cleanSync(raw: unknown): SyncResult {
+  const s = (raw ?? null) as Record<string, unknown> | null;
+  if (!s || typeof s !== 'object') throw new AppError('VALIDATION', 'Ergebnis ohne Angaben zum Sync');
+  return {
+    files: int(s.files) ?? 0, bytes: int(s.bytes) ?? 0, copied: int(s.copied) ?? 0, copied_bytes: int(s.copied_bytes) ?? 0, links: int(s.links) ?? 0,
+    problem_count: int(s.problem_count) ?? 0, problems: Array.isArray(s.problems) ? s.problems.slice(0, 20).map((p) => String(p).slice(0, 300)) : [],
+  };
+}
+
+/** Bei Sync ersetzt jeder Lauf den vorigen – im Verlauf bleiben die letzten Läufe und immer der letzte erfolgreiche. */
+const SYNC_HISTORY = 30;
+
+/** Sync-Lauf abschließen. Konnten einzelne Dateien nicht gesichert werden, gilt er als fehlgeschlagen – die übrigen Dateien sind trotzdem aktuell. */
+export function finishSyncRun(ctx: AppContext, job: JobRow, runId: string, s: SyncResult): void {
+  const now = new Date().toISOString();
+  const { db } = ctx;
+  const ok = s.problem_count === 0;
+  const { problems, ...numbers } = s;
+  const error = ok ? null : `${s.problem_count} ${s.problem_count === 1 ? 'Datei' : 'Dateien'} nicht gesichert, alle anderen sind aktuell. ${problems.slice(0, 5).join('; ')}${s.problem_count > 5 ? ' …' : ''}`.slice(0, 1000);
+  db.transaction(() => {
+    db.run(
+      `UPDATE project_backups SET status = ?, size_bytes = ?, summary_json = ?, progress = NULL, error = ?, updated_at = ?, finished_at = ? WHERE id = ?`,
+      ok ? 'success' : 'failed', s.bytes, JSON.stringify({ sync: { ...numbers, problems } }), error, now, now, runId,
+    );
+    db.run(
+      `DELETE FROM project_backups WHERE job_id = ? AND status IN ('success','failed')
+         AND rowid NOT IN (SELECT rowid FROM project_backups WHERE job_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?)
+         AND rowid <> COALESCE((SELECT rowid FROM project_backups WHERE job_id = ? AND status = 'success' ORDER BY created_at DESC, rowid DESC LIMIT 1), -1)`,
+      job.id, job.id, SYNC_HISTORY, job.id,
+    );
+  });
+  endTransfer(ctx, runId);
+  audit(db, { actor_type: 'agent', actor_id: job.machine_id, actor_label: 'backup', action: 'project.backup.finish', project_id: job.project_id, machine_id: job.machine_id, target_type: 'backup_job', target_id: job.id, result: ok ? 'success' : 'failure', detail: { run_id: runId, sync: numbers } });
+}
+
 /** Vorhandene Backups übernehmen/aktualisieren. `authoritative`: Einträge, die auf der Platte nicht mehr existieren, entfernen. */
 function syncBundles(ctx: AppContext, job: JobRow, bundles: BackupBundleInfo[], authoritative: boolean): void {
   const now = new Date().toISOString();
@@ -379,12 +517,15 @@ export function ingestReport(ctx: AppContext, machine: MachineRecord, raw: unkno
   const jobId = str(r.job_id, 60);
   const job = jobId ? ctx.db.get<JobRow>('SELECT * FROM backup_jobs WHERE id = ? AND project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL)', jobId) : undefined;
   if (!job) throw new AppError('NOT_FOUND', 'Backup-Job nicht gefunden');
-  if (job.machine_id !== machine.id) throw new AppError('FORBIDDEN', 'Dieser Job gehört zu einer anderen Maschine');
+  // Am Lauf sind Quelle und Ziel beteiligt; den Bestand kennt nur die Maschine mit dem Zielordner
+  const involved = r.kind === 'run' ? [job.machine_id, storageMachineId(job)] : r.kind === 'scan' ? [storageMachineId(job)] : [job.machine_id];
+  if (!involved.includes(machine.id)) throw new AppError('FORBIDDEN', 'Dieser Job gehört zu einer anderen Maschine');
   const now = new Date().toISOString();
   const status = r.status === 'running' || r.status === 'success' || r.status === 'failed' ? r.status : null;
   const { db } = ctx;
 
   if (r.kind === 'scan') {
+    if (job.mode === 'sync') return;
     syncBundles(ctx, job, cleanBundles(r.bundles), true);
     requestReplicaSync(ctx, 'job', job.id);
     return;
@@ -404,9 +545,16 @@ export function ingestReport(ctx: AppContext, machine: MachineRecord, raw: unkno
       return;
     }
     if (status === 'failed' && sweptRun) return; // bleibt fehlgeschlagen
+    // Bei einem Ziel auf einer anderen Maschine zählt nur deren Erfolgsmeldung; Sync schließt der Server selbst ab
+    if (status === 'success' && job.target_machine_id && (job.mode === 'sync' || machine.id !== job.target_machine_id)) throw new AppError('FORBIDDEN', 'Den Abschluss meldet die Ziel-Maschine');
+    if (job.target_machine_id) endTransfer(ctx, run.id);
     if (status === 'failed') {
       db.run(`UPDATE project_backups SET status = 'failed', error = ?, progress = NULL, updated_at = ?, finished_at = ? WHERE id = ?`, str(r.error, 1000) ?? 'Unbekannter Fehler', now, now, run.id);
       audit(db, { actor_type: 'agent', actor_id: machine.id, actor_label: machine.name, action: 'project.backup.finish', project_id: job.project_id, machine_id: machine.id, target_type: 'backup_job', target_id: job.id, result: 'failure', detail: { run_id: run.id, error: str(r.error, 300) } });
+      return;
+    }
+    if (job.mode === 'sync') {
+      finishSyncRun(ctx, job, run.id, cleanSync(r.sync));
       return;
     }
     const bundle = cleanBundles(r.bundles)[0];
@@ -454,6 +602,20 @@ export function ingestReport(ctx: AppContext, machine: MachineRecord, raw: unkno
   throw new AppError('VALIDATION', 'Unbekannte Meldungsart');
 }
 
+/** Der Agent hat den Auftrag eines Laufs abgelehnt (z. B. unbekannter Pfad, schon beschäftigt): sofort anzeigen statt auf den Wächter zu warten. */
+export function failRefusedRun(ctx: AppContext, machineId: string, payloadJson: string | null, message: string): void {
+  const runId = parse<{ run_id?: unknown } | null>(payloadJson, null)?.run_id;
+  if (typeof runId !== 'string') return;
+  const run = ctx.db.get<{ id: string }>(
+    `SELECT b.id FROM project_backups b JOIN backup_jobs j ON j.id = b.job_id WHERE b.id = ? AND b.status IN ('queued','running') AND ? IN (j.machine_id, j.target_machine_id)`,
+    runId, machineId,
+  );
+  if (!run) return;
+  const now = new Date().toISOString();
+  ctx.db.run(`UPDATE project_backups SET status = 'failed', error = ?, progress = NULL, updated_at = ?, finished_at = ? WHERE id = ?`, message.slice(0, 1000) || 'Vom Agent abgelehnt', now, now, run.id);
+  endTransfer(ctx, run.id);
+}
+
 const STUCK_MESSAGE = 'Kein Lebenszeichen vom Agenten (Prozess vermutlich beendet oder neu gestartet)';
 
 /**
@@ -479,6 +641,7 @@ export function sweepStuckBackups(ctx: AppContext, now = Date.now()): number {
 /** Zeitplan-Tick (jede Minute): fällige Jobs starten, sofern die Maschine online ist; sonst wird beim nächsten Tick nachgeholt. */
 export function runBackupScheduleTick(ctx: AppContext, now = new Date()): string[] {
   sweepStuckBackups(ctx, now.getTime());
+  sweepTransfers(ctx);
   const started: string[] = [];
   const jobs = ctx.db.all<JobRow>('SELECT * FROM backup_jobs WHERE enabled = 1 AND project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL)');
   for (const job of jobs) {
@@ -523,13 +686,16 @@ export function jobDto(ctx: AppContext, job: JobRow, now = new Date()): Record<s
      WHERE r.job_id = ? ORDER BY r.started_at DESC LIMIT 5`,
     job.id,
   );
+  const target = job.target_machine_id ? ctx.db.get<Record<string, unknown>>('SELECT id, name, platform, agent_status, agent_version FROM machines WHERE id = ?', job.target_machine_id) : null;
   const schedule = parse<BackupSchedule>(job.schedule_json, normalizeBackupSchedule({ mode: 'off' }));
   const ok = backups.filter((b) => b.status === 'success');
   return {
     id: job.id,
     project_id: job.project_id,
     name: job.name,
+    mode: job.mode,
     machine,
+    target_machine: target ?? null,
     target_dir: job.target_dir,
     sources: parse<BackupSource[]>(job.sources_json, []),
     schedule,
@@ -539,7 +705,7 @@ export function jobDto(ctx: AppContext, job: JobRow, now = new Date()): Record<s
     last_triggered_at: job.last_triggered_at,
     next_run_at: job.enabled === 1 ? nextScheduledRun(schedule, job.last_triggered_at, now)?.toISOString() ?? null : null,
     busy: backups.some((b) => b.status === 'queued' || b.status === 'running') || restores.some((r) => r.status === 'running'),
-    stats: { count: ok.length, newest_success_at: ok[0]?.created_at ?? null, total_bytes: ok.reduce((n, b) => n + (b.size_bytes ?? 0), 0) },
+    stats: { count: ok.length, newest_success_at: ok[0]?.created_at ?? null, total_bytes: job.mode === 'sync' ? (ok[0]?.size_bytes ?? 0) : ok.reduce((n, b) => n + (b.size_bytes ?? 0), 0) },
     backups: backups.map((b) => ({
       id: b.id,
       bundle_name: b.bundle_name,
@@ -575,13 +741,22 @@ export function getBackupRow(ctx: AppContext, jobId: string, backupId: string): 
   return row;
 }
 
+/** Belegte Ordner nicht vorschlagen: sonst `<ordner>-2`, `-3` … */
+function freeFolder(ctx: AppContext, m: MachineRecord, dir: string): string {
+  for (let i = 1; ; i += 1) {
+    const candidate = i === 1 ? dir : `${dir}-${i}`;
+    if (folderUsers(ctx, m.id, m.platform, candidate, { type: 'job', key: '' }).length === 0) return candidate;
+  }
+}
+
 /** Maschinen, auf denen Backups liegen können: alle eingetragenen, mit Vorschlag für den Ordner. */
 export function backupMachines(ctx: AppContext, projectId: string, slug: string, user?: { id: string }): Array<Record<string, unknown>> {
   const machines = ctx.db.all<MachineRecord & { owner_email: string | null }>(
     `SELECT m.*, u.email AS owner_email FROM machines m LEFT JOIN users u ON u.id = m.owner_user_id
      WHERE m.revoked_at IS NULL ORDER BY m.name`,
   );
-  const usable = user ? machines.filter((m) => { try { assertMachineBindable(ctx, m.id, projectId, user); return true; } catch { return false; } }) : machines;
+  const pathsOnly = projectKind(ctx, projectId) === 'backup';
+  const usable = user ? machines.filter((m) => { try { assertMachineBindable(ctx, m.id, projectId, user); if (pathsOnly) assertMachineOwned(ctx, m.id, user); return true; } catch { return false; } }) : machines;
   return usable.map((m) => {
     const p = pathFor(m.platform);
     const workspaces = ctx.db.all<{ id: string; local_path: string }>('SELECT id, local_path FROM workspaces WHERE project_id = ? AND machine_id = ?', projectId, m.id);
@@ -592,9 +767,9 @@ export function backupMachines(ctx: AppContext, projectId: string, slug: string,
       agent_status: m.agent_status,
       agent_version: m.agent_version,
       owner: m.owner_email,
-      supported: agentSupportsAction(m.agent_version, 'backup.run'),
+      supported: agentSupportsAction(m.agent_version, pathsOnly ? 'backup.receive' : 'backup.run'),
       workspaces,
-      suggested_dir: m.workspace_root ? p.join(p.dirname(m.workspace_root), 'devdeck-backups', slug) : null,
+      suggested_dir: m.workspace_root ? freeFolder(ctx, m, p.join(p.dirname(m.workspace_root), 'devdeck-backups', slug)) : null,
     };
   });
 }
@@ -763,7 +938,7 @@ export function backupLog(ctx: AppContext, projectId: string, limit = 200): Back
     out.push({
       at: r.at, kind: 'backup', level: r.status === 'failed' ? 'error' : 'info', job: r.job, machine: r.machine,
       title: r.status === 'failed' ? `Backup fehlgeschlagen (${label[r.trigger_kind] ?? r.trigger_kind})` : `Backup erstellt (${label[r.trigger_kind] ?? r.trigger_kind})`,
-      message: r.status === 'failed' ? r.error : `${r.bundle_name ?? ''}${r.size_bytes != null ? `, ${r.size_bytes} Bytes` : ''}`,
+      message: r.status === 'failed' ? r.error : [r.bundle_name, r.size_bytes != null ? `${r.size_bytes} Bytes` : null].filter(Boolean).join(', '),
     });
   }
   const restores = ctx.db.all<{ at: string; status: string; bundle_name: string; error: string | null; job: string; machine: string | null }>(
@@ -777,9 +952,9 @@ export function backupLog(ctx: AppContext, projectId: string, limit = 200): Back
       title: r.status === 'failed' ? 'Restore fehlgeschlagen' : 'Restore abgeschlossen', message: r.error ?? r.bundle_name });
   }
   // Ohne json_extract-Join: Aufträge der Job-Maschinen einmal gefiltert holen (begrenzt) und im Speicher den Jobs zuordnen
-  const jobs = ctx.db.all<{ id: string; name: string; machine_id: string }>('SELECT id, name, machine_id FROM backup_jobs WHERE project_id = ?', projectId);
+  const jobs = ctx.db.all<{ id: string; name: string; machine_id: string; target_machine_id: string | null }>('SELECT id, name, machine_id, target_machine_id FROM backup_jobs WHERE project_id = ?', projectId);
   const jobById = new Map(jobs.map((j) => [j.id, j]));
-  const machineIds = [...new Set(jobs.map((j) => j.machine_id))];
+  const machineIds = [...new Set(jobs.flatMap((j) => [j.machine_id, j.target_machine_id ?? j.machine_id]))];
   const cmds: Array<{ at: string; action: string; status: string; error: string | null; job: string | null; machine: string | null }> = [];
   if (jobs.length > 0) {
     const machineNames = new Map(ctx.db.all<{ id: string; name: string }>(`SELECT id, name FROM machines WHERE id IN (${machineIds.map(() => '?').join(',')})`, ...machineIds).map((m) => [m.id, m.name]));
@@ -796,7 +971,7 @@ export function backupLog(ctx: AppContext, projectId: string, limit = 200): Back
       cmds.push({ at: c.at, action: c.action, status: c.status, error: c.error, job: job.name, machine: machineNames.get(c.machine_id) ?? null });
     }
   }
-  const names: Record<string, string> = { 'backup.run': 'Backup-Start', 'backup.scan': 'Ordner einlesen/Prüfen', 'backup.restore': 'Restore-Start', 'backup.detect': 'Erkennung' };
+  const names: Record<string, string> = { 'backup.run': 'Backup-Start', 'backup.receive': 'Ablegen im Ziel', 'backup.scan': 'Ordner einlesen/Prüfen', 'backup.restore': 'Restore-Start', 'backup.detect': 'Erkennung' };
   for (const c of cmds) {
     out.push({ at: c.at, kind: 'agent', level: 'error', job: c.job, machine: c.machine,
       title: `${names[c.action] ?? c.action} fehlgeschlagen`, message: c.status === 'expired' ? 'Der Agent hat den Auftrag nicht rechtzeitig abgeholt (Maschine offline?)' : c.error });

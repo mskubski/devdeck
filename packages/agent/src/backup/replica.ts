@@ -52,11 +52,19 @@ export function pruneReplica(targetDirRaw: string, keep: string[], del: boolean,
 
 /** Quell-Agent: Backup in den Zwischenspeicher des Servers hochladen. */
 export async function exportBundle(client: ServerClient, p: { replicaId: string; targetDir: string; bundle: string }): Promise<{ files: number; bytes: number }> {
+  const base = `/api/agent/replicas/${encodeURIComponent(p.replicaId)}/staging/${encodeURIComponent(p.bundle)}`;
+  const files = await uploadBundle(client, base, p);
+  const res = await client.request('POST', `${base}/complete`, { body: { files }, timeoutMs: 60_000 });
+  if (res.status !== 200) throw new AppError('INTERNAL', res.error?.message ?? `Übergabe nicht bestätigt (HTTP ${res.status})`);
+  return { files: files.length, bytes: files.reduce((n, f) => n + f.bytes, 0) };
+}
+
+/** Alle Dateien eines Backups mit Prüfsumme nach `<base>/file` hochladen. */
+export async function uploadBundle(client: ServerClient, base: string, p: { targetDir: string; bundle: string }): Promise<TransferFile[]> {
   if (!isReplicableBundleName(p.bundle)) throw new AppError('VALIDATION', 'Ungültiger Backup-Name');
   const dir = safeJoin(checkTargetDir(p.targetDir), p.bundle);
   if (!fs.existsSync(dir) || !hasManifest(dir)) throw new AppError('NOT_FOUND', `Backup ${p.bundle} liegt nicht (mehr) im Ordner ${p.targetDir}`);
   const files: TransferFile[] = [];
-  const base = `/api/agent/replicas/${encodeURIComponent(p.replicaId)}/staging/${encodeURIComponent(p.bundle)}`;
   for (const rel of listFiles(dir).sort()) {
     const full = path.join(dir, rel);
     const bytes = fs.statSync(full).size;
@@ -64,19 +72,21 @@ export async function exportBundle(client: ServerClient, p: { replicaId: string;
     await client.putFile(`${base}/file?path=${encodeURIComponent(rel)}`, full, sha256, bytes);
     files.push({ path: rel, sha256, bytes });
   }
-  const res = await client.request('POST', `${base}/complete`, { body: { files }, timeoutMs: 60_000 });
-  if (res.status !== 200) throw new AppError('INTERNAL', res.error?.message ?? `Übergabe nicht bestätigt (HTTP ${res.status})`);
-  return { files: files.length, bytes: files.reduce((n, f) => n + f.bytes, 0) };
+  return files;
 }
 
 /** Ziel-Agent: Backup vom Server holen, jede Datei prüfen und atomar im Zielordner ablegen. */
 export async function importBundle(client: ServerClient, p: { replicaId: string; targetDir: string; bundle: string }): Promise<{ files: number; bytes: number; skipped: boolean }> {
+  return downloadBundle(client, `/api/agent/replicas/${encodeURIComponent(p.replicaId)}/bundles/${encodeURIComponent(p.bundle)}`, p);
+}
+
+/** Ein Backup von `<base>/files` und `<base>/file` holen, jede Datei prüfen und atomar im Zielordner ablegen. */
+export async function downloadBundle(client: ServerClient, base: string, p: { targetDir: string; bundle: string }): Promise<{ files: number; bytes: number; skipped: boolean }> {
   if (!isReplicableBundleName(p.bundle)) throw new AppError('VALIDATION', 'Ungültiger Backup-Name');
   const targetDir = checkTargetDir(p.targetDir);
   const final = safeJoin(targetDir, p.bundle);
   if (hasManifest(final)) return { files: 0, bytes: 0, skipped: true }; // schon vollständig vorhanden
 
-  const base = `/api/agent/replicas/${encodeURIComponent(p.replicaId)}/bundles/${encodeURIComponent(p.bundle)}`;
   const list = await client.request<{ files: TransferFile[] }>('GET', `${base}/files`, { timeoutMs: 120_000 });
   if (list.status !== 200 || !list.data) throw new AppError('INTERNAL', list.error?.message ?? `Dateiliste nicht verfügbar (HTTP ${list.status})`);
   const files = list.data.files;

@@ -44,13 +44,14 @@ export function suggestMonitors(ctx: AppContext, projectId: string): Suggestion[
   };
 
   // Backups und Repliken
-  const jobs = db.all<{ id: string; name: string; machine_id: string; schedule_json: string }>('SELECT id, name, machine_id, schedule_json FROM backup_jobs WHERE project_id = ?', projectId);
+  const jobs = db.all<{ id: string; name: string; machine_id: string; target_machine_id: string | null; schedule_json: string }>('SELECT id, name, machine_id, target_machine_id, schedule_json FROM backup_jobs WHERE project_id = ?', projectId);
   for (const j of jobs) {
     const t = backupThresholds(parse<BackupSchedule | null>(j.schedule_json, null));
     if (t) {
       out.push({ auto_key: `backup:${j.id}`, name: `Backup „${j.name}“ aktuell`, kind: 'backup', environment: 'prod', group: 'Backup', config: { target: j.id, ...t }, severity_cap: 'warn', interval_seconds: 900, reason: 'Backup-Job mit Zeitplan' });
     }
     machineMonitor(j.machine_id, `Maschine des Backup-Jobs „${j.name}“`);
+    if (j.target_machine_id) machineMonitor(j.target_machine_id, `Ziel-Maschine des Backup-Jobs „${j.name}“`);
     const rep = db.get<{ machine_id: string }>('SELECT machine_id FROM backup_replicas WHERE job_id = ?', j.id);
     if (rep) {
       out.push({ auto_key: `replica:${j.id}`, name: `Replik „${j.name}“ auf ${machineName(rep.machine_id)}`, kind: 'replica', environment: 'prod', group: 'Backup', config: { target: j.id }, severity_cap: 'warn', interval_seconds: 300, reason: 'Backup-Replik eingerichtet' });

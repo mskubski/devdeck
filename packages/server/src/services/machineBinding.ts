@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { AppError } from '@devdeck/shared';
+import { AppError, isLockedPath, isPathWithin } from '@devdeck/shared';
 import type { AppContext } from '../context.js';
 import { assertMachineUsable } from '../auth/middleware.js';
 
@@ -25,25 +25,22 @@ export function assertMachineBindable(ctx: AppContext, machineId: string, projec
 
 const pathFor = (platform: string): typeof path.posix => (platform === 'win32' ? path.win32 : path.posix);
 
-/** Systemverzeichnisse und Schlüsselordner, in die DevDeck nie schreiben soll (Backup-Ziel/Replik-Ziel). */
-const FORBIDDEN_POSIX = ['/etc', '/bin', '/sbin', '/boot', '/dev', '/proc', '/sys', '/usr', '/lib', '/lib32', '/lib64', '/run', '/var/lib', '/snap'];
-const FORBIDDEN_WIN = ['c:\windows', 'c:\program files', 'c:\program files (x86)', 'c:\programdata', 'c:\$recycle.bin', 'c:\system volume information'];
-const SENSITIVE_SEGMENTS = new Set(['.ssh', '.gnupg', '.aws']);
-
-const within = (p: typeof path.posix, parent: string, child: string): boolean => {
-  const rel = p.relative(parent, child);
-  return rel === '' || (!rel.startsWith('..') && !p.isAbsolute(rel));
-};
+/**
+ * „Nur Backup“-Projekte lesen und schreiben beliebige Ordner. Deshalb reicht die Projektmitgliedschaft des Besitzers hier nicht:
+ * Einrichten darf nur, wem die Maschine gehört, oder ein Admin.
+ */
+export function assertMachineOwned(ctx: AppContext, machineId: string, actor: BindingActor): void {
+  if (actor.id === null) return;
+  const row = ctx.db.get<{ owner_user_id: string; revoked_at: string | null }>('SELECT owner_user_id, revoked_at FROM machines WHERE id = ?', machineId);
+  const admin = ctx.db.get<{ system_role: string }>('SELECT system_role FROM users WHERE id = ?', actor.id)?.system_role === 'admin';
+  if (!row || row.revoked_at || (row.owner_user_id !== actor.id && !admin)) {
+    throw new AppError('NOT_FOUND', 'Maschine nicht gefunden – in „Nur Backup“-Projekten sind nur eigene Maschinen erlaubt');
+  }
+}
 
 /** Sicherer Ordner für Sicherungen? Wirft bei Systempfaden, Schlüsselordnern und Pfaden mit „..“-Tricks. */
 export function assertSafeBackupDir(platform: string, resolvedDir: string, what = 'Backup-Ordner'): void {
-  const p = pathFor(platform);
-  const lower = resolvedDir.toLowerCase();
-  const forbidden = platform === 'win32' ? FORBIDDEN_WIN : FORBIDDEN_POSIX;
-  const norm = platform === 'win32' ? lower.replace(/\//g, '\\') : resolvedDir;
-  const hit = forbidden.some((f) => within(p, f, norm));
-  const segments = lower.split(/[\\/]+/);
-  if (hit || segments.some((s) => SENSITIVE_SEGMENTS.has(s)) || (platform === 'win32' && /start menu\\programs\\startup/.test(norm))) {
+  if (isLockedPath(platform, resolvedDir)) {
     throw new AppError('VALIDATION', `${what} liegt in einem geschützten Systemverzeichnis und ist nicht zulässig`);
   }
 }
@@ -60,8 +57,7 @@ export function assertSourcePathsAllowed(ctx: AppContext, projectId: string, mac
     if (typeof raw !== 'string') continue;
     if (!p.isAbsolute(raw)) throw new AppError('VALIDATION', 'Quellpfade müssen absolut sein');
     const resolved = p.resolve(raw);
-    const ci = (x: string): string => (machine.platform === 'win32' ? x.toLowerCase() : x);
-    if (roots.length > 0 && !roots.some((r) => within(p, ci(p.resolve(r)), ci(resolved)))) {
+    if (roots.length > 0 && !roots.some((r) => isPathWithin(machine.platform, r, resolved))) {
       throw new AppError('VALIDATION', `Quelle „${raw}“ liegt außerhalb der Workspaces dieses Projekts auf dieser Maschine`);
     }
     if (roots.length === 0) assertSafeBackupDir(machine.platform, resolved, 'Quellpfad');

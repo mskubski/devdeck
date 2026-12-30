@@ -110,6 +110,9 @@ curl http://localhost:8080/api/health
 3. Im Projekt unter **Mitglieder** weitere Benutzer mit einer Projektrolle
    (`viewer`/`developer`/`maintainer`/`owner`) hinzufügen.
 
+**Projektart:** Beim Anlegen wählst du **Coding** (Quellcode, Tasks, Sessions, Secrets …) oder **Nur Backup** (sichert beliebige Dateien und Ordner, ohne Repository).
+Die Art steht als Kennzeichen in der Projektliste, im Dashboard und oben im Projekt. „Nur Backup“-Projekte haben nur die Tabs Backups, Backup-Log und Mitglieder.
+
 ### Die Tabs eines Projekts
 
 Übersicht (Kennzahlen, Projektinfo, Architektur-Karte) · Mitglieder (Rollen) · Tasks (Aufgaben, Priorität 1–5) · **Entscheidungen** · Changelog · Known Issues · Verlauf ·
@@ -377,6 +380,15 @@ Hinweise:
   Sicherheits-Backup. Restore wird nie zum Testen ausgeführt.
   **Replikation:** Beim Job „Auf zweite Maschine sichern“ (bzw. für DevDeck selbst: Menü **Backups** → Karte „Replikation“, mit Übersicht über alle Projekte) legt DevDeck alle vorhandenen und künftigen Backups zusätzlich auf einer zweiten Maschine ab (Ordner frei wählbar, Agent ab 0.17.0); die Aufbewahrung wird gespiegelt, die Kopie läuft über den Server und wird per Prüfsumme kontrolliert.
   Fehler stehen im Tab **Backup-Log** (auch geplante Backups, die nicht starten konnten, z. B. weil die Maschine offline war).
+- **„Nur Backup“-Projekte** (Agent ab 0.25.0 auf allen beteiligten Maschinen): „Backup einrichten“ öffnen und festlegen:
+  - **Was:** eine eigene Maschine und beliebig viele Dateien oder Ordner (bis 20). Eine Freigabe auf der Maschine ist nicht nötig. Gesperrt sind ganze Laufwerke, Systemordner,
+    Schlüsselordner (`.ssh`, `.gnupg`, `.aws`) und der Ordner des Agents. `.env`, Schlüsseldateien, `.git` und `node_modules` bleiben weg, außer du schaltest **„Wirklich alles sichern“** ein –
+    dann liegen Geheimnisse unverschlüsselt im Ziel.
+  - **Wohin:** ein Ordner auf derselben oder einer anderen Maschine. Bei einer anderen Maschine müssen beide online sein; die Daten laufen über den Server (höchstens 20 GB gleichzeitig, danach gelöscht).
+  - **Wie:** **Versionen** (jeder Lauf ist ein Archiv, die letzten x bleiben) oder **Sync** (eine Kopie, die jeder Lauf überschreibt; übertragen wird nur Geändertes). Sync löscht im Ziel nie, braucht einen neuen oder leeren
+    Ordner und lässt Verknüpfungen und leere Ordner aus. Lassen sich einzelne Dateien nicht lesen, gilt der Lauf als fehlgeschlagen und nennt sie; alle anderen sind trotzdem aktuell.
+  - **Wann:** nach Zeitplan oder mit „Jetzt sichern“.
+  - **Zurückholen:** Versionen auf derselben Maschine per „Restore …“ (nicht bei Archiven mit Verknüpfungen). Bei Sync oder einem Ziel auf einer anderen Maschine die Dateien von Hand zurückkopieren.
 - **CLI:** `node packages/cli/dist/index.js help` zeigt alle Befehle (`login`, `status`, `sync`, `context`,
   `session start|finish`, `handover import`, `task|changelog|decision add`, `secret list`, `env run -- <cmd>`).
   `devdeck claude` bzw. `devdeck codex` startet den Coding Agent im Workspace mit aktuellem Kontext und Coding Session.

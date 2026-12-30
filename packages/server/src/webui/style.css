@@ -640,3 +640,11 @@ td .shell-cmd { display: block; min-width: 14rem; }
 .modal .toggle { white-space: normal; }
 .modal [hidden] { display: none !important; }
 @media (max-width: 600px) { .mp-ws { flex-direction: column; margin-left: 0; } }
+
+/* Projektart und „Nur Backup“-Dialog */
+.badge.kind-backup { background: var(--ok-soft); color: var(--ok); border-color: transparent; }
+.kind-choice { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-3); margin-bottom: var(--space-3); }
+.kind-choice .i { flex: none; margin-top: 2px; }
+.path-rows { display: grid; gap: var(--space-2); margin: var(--space-3) 0 var(--space-2); }
+.path-row { display: flex; gap: var(--space-2); align-items: center; }
+.path-row input { flex: 1; min-width: 0; margin: 0; }
