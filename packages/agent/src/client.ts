@@ -24,6 +24,15 @@ export function unreachable(serverUrl: string, err: unknown, timedOut: boolean):
   return new AppError('AGENT_OFFLINE', `Server nicht erreichbar: ${serverUrl} – ${reason}`);
 }
 
+/** So lange darf eine Dateiübertragung stillstehen. Die Gesamtdauer ist nicht begrenzt: große Backups brauchen im WLAN Stunden. */
+export const TRANSFER_IDLE_MS = 5 * 60_000;
+
+function idleGuard(ms: number): { signal: AbortSignal; touch(): void; stop(): void } {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  return { signal: controller.signal, touch: () => void timer.refresh(), stop: () => clearTimeout(timer) };
+}
+
 /** HTTP-Client des Agenten zum DevDeck Server (nur ausgehende Verbindungen). */
 export class ServerClient {
   constructor(private readonly config: AgentConfig) {}
@@ -75,9 +84,15 @@ export class ServerClient {
   }
 
   /** Datei als Rohdaten hochladen (Prüfsumme im Header, der Server prüft sie beim Empfang). Für Backup-Replikation. */
-  async putFile(apiPath: string, file: string, sha256: string, size: number, timeoutMs = 2 * 3_600_000): Promise<void> {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  async putFile(apiPath: string, file: string, sha256: string, size: number, idleMs = TRANSFER_IDLE_MS): Promise<void> {
+    const idle = idleGuard(idleMs);
+    const chunks = async function* (): AsyncGenerator<Buffer> {
+      for await (const chunk of fs.createReadStream(file)) {
+        idle.touch();
+        yield chunk as Buffer;
+      }
+      idle.touch();
+    };
     try {
       let res: Response;
       try {
@@ -89,35 +104,34 @@ export class ServerClient {
             'Content-Length': String(size),
             'X-Sha256': sha256,
           },
-          body: fs.createReadStream(file) as never,
+          body: chunks() as never,
           duplex: 'half',
-          signal: controller.signal,
+          signal: idle.signal,
         } as RequestInit & { duplex: 'half' });
       } catch (err) {
-        throw unreachable(this.config.serverUrl, err, controller.signal.aborted);
+        throw unreachable(this.config.serverUrl, err, idle.signal.aborted);
       }
       if (res.status >= 400) {
         const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
         throw new AppError('INTERNAL', body?.error?.message ?? `Upload fehlgeschlagen (HTTP ${res.status})`);
       }
     } finally {
-      clearTimeout(timeout);
+      idle.stop();
     }
   }
 
   /** Datei herunterladen und dabei Größe und Prüfsumme prüfen (bei Abweichung wird die Zieldatei gelöscht). */
-  async getFile(apiPath: string, dest: string, expect: { sha256: string; bytes: number }, timeoutMs = 2 * 3_600_000): Promise<void> {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+  async getFile(apiPath: string, dest: string, expect: { sha256: string; bytes: number }, idleMs = TRANSFER_IDLE_MS): Promise<void> {
+    const idle = idleGuard(idleMs);
     try {
       let res: Response;
       try {
         res = await fetch(`${this.config.serverUrl}${apiPath}`, {
           headers: { Authorization: `Bearer ${this.config.machineToken ?? ''}` },
-          signal: controller.signal,
+          signal: idle.signal,
         });
       } catch (err) {
-        throw unreachable(this.config.serverUrl, err, controller.signal.aborted);
+        throw unreachable(this.config.serverUrl, err, idle.signal.aborted);
       }
       if (res.status >= 400 || !res.body) {
         const body = (await res.json().catch(() => null)) as { error?: { message?: string } } | null;
@@ -130,6 +144,7 @@ export class ServerClient {
           Readable.fromWeb(res.body as never),
           new Transform({
             transform(chunk: Buffer, _enc, cb) {
+              idle.touch();
               received += chunk.length;
               hash.update(chunk);
               cb(null, chunk);
@@ -142,10 +157,10 @@ export class ServerClient {
         }
       } catch (err) {
         fs.rmSync(dest, { force: true });
-        throw err;
+        throw idle.signal.aborted ? unreachable(this.config.serverUrl, err, true) : err;
       }
     } finally {
-      clearTimeout(timeout);
+      idle.stop();
     }
   }
 

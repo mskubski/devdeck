@@ -15,7 +15,8 @@ import { readManifest, verifyBundleDir } from './bundle.js';
 import { safeJoin } from './fsutil.js';
 import { resolveRestorePath } from './paths.js';
 import { restoreDirectory, restorePostgres, restoreSqlite } from './local.js';
-import { checkTargetDir, createBackup, fetchJobSecrets, needSecret, releaseJob, Reporter } from './run.js';
+import { createBackup, fetchJobSecrets, needSecret, releaseJob, Reporter } from './run.js';
+import { checkTargetDir } from './target.js';
 import { restoreSupabase } from './supabase.js';
 
 export interface RestoreOptions {

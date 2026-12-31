@@ -88,7 +88,7 @@ export function projectBackupRoutes(ctx: AppContext): Router {
     asyncHandler(async (req, res) => {
       const before = jobOf(req);
       const job = updateJob(ctx, req.project!.id, before.id, req.body ?? {}, actorOf(req));
-      if (job.target_dir !== before.target_dir || job.machine_id !== before.machine_id || job.target_machine_id !== before.target_machine_id) {
+      if (req.body?.reset_target === true || job.target_dir !== before.target_dir || job.machine_id !== before.machine_id || job.target_machine_id !== before.target_machine_id) {
         try {
           requestScan(ctx, job, req.user!.id);
         } catch {

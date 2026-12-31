@@ -1,6 +1,7 @@
 import { liveSessions, type LiveSession } from './liveSessions.js';
 import { isAgentOutdated, nextScheduledRun, normalizeBackupSchedule, type BackupSchedule, type ProjectKind } from '@devdeck/shared';
 import type { AppContext } from '../context.js';
+import { waitingTooLong } from './projectBackups.js';
 import { appSummaries, type AppSummary } from './projectApps.js';
 import { monitorDtos, projectMonitoring, visibleMonitors, type ProjectMonitoring } from './monitoring.js';
 
@@ -22,7 +23,7 @@ export interface DashboardAttention {
   key: string;
 }
 
-export type JobState = 'ok' | 'failed' | 'running' | 'never' | 'overdue';
+export type JobState = 'ok' | 'failed' | 'running' | 'never' | 'waiting' | 'overdue';
 
 export interface DashboardProject {
   id: string;
@@ -93,6 +94,9 @@ export interface DashboardBackupJob {
   last_success_at: string | null;
   last_size_bytes: number | null;
   last_error: string | null;
+  /** fälliger Lauf wartet seit … (z. B. Maschine aus) */
+  waiting_since: string | null;
+  waiting_reason: string | null;
   next_run_at: string | null;
   href: string;
 }
@@ -238,8 +242,8 @@ export function buildDashboard(ctx: AppContext, user: { id: string; system_role:
 
   // ── Backup-Jobs (nur der letzte Lauf je Job) ──
   const jobRows = ids.length
-    ? db.all<{ id: string; project_id: string; name: string; machine_id: string; enabled: number; schedule_json: string; last_triggered_at: string | null; machine_name: string | null; target_name: string | null; mode: string }>(
-        `SELECT j.id, j.mode, t.name AS target_name, j.project_id, j.name, j.machine_id, j.enabled, j.schedule_json, j.last_triggered_at, m.name AS machine_name
+    ? db.all<{ id: string; project_id: string; name: string; machine_id: string; enabled: number; schedule_json: string; last_triggered_at: string | null; machine_name: string | null; target_name: string | null; mode: string; waiting_since: string | null; waiting_reason: string | null }>(
+        `SELECT j.id, j.mode, j.waiting_since, j.waiting_reason, t.name AS target_name, j.project_id, j.name, j.machine_id, j.enabled, j.schedule_json, j.last_triggered_at, m.name AS machine_name
          FROM backup_jobs j LEFT JOIN machines m ON m.id = j.machine_id LEFT JOIN machines t ON t.id = j.target_machine_id WHERE j.project_id IN (${inIds}) ORDER BY j.name`,
         ...ids,
       )
@@ -270,10 +274,10 @@ export function buildDashboard(ctx: AppContext, user: { id: string; system_role:
     let state: JobState;
     if (run && (run.status === 'queued' || run.status === 'running')) state = 'running';
     else if (run?.status === 'failed') state = 'failed';
+    // fällig, aber noch nicht gestartet (z. B. Maschine aus); nach einem Tag gilt das Backup als überfällig
+    else if (j.enabled === 1 && j.waiting_since) state = waitingTooLong(j.waiting_since, now) ? 'overdue' : 'waiting';
     else if (!run) state = 'never';
     else state = 'ok';
-    // geplant, aber seit mehr als 6 Stunden überfällig (z. B. Maschine aus oder Agent offline)
-    if (state === 'ok' && next && now.getTime() - next.getTime() > 6 * 3_600_000) state = 'overdue';
     return {
       id: j.id,
       name: j.name,
@@ -288,6 +292,8 @@ export function buildDashboard(ctx: AppContext, user: { id: string; system_role:
       last_success_at: ok?.created_at ?? null,
       last_size_bytes: ok?.size_bytes ?? null,
       last_error: run?.status === 'failed' ? (run.error ?? '').slice(0, 300) || null : null,
+      waiting_since: j.waiting_since,
+      waiting_reason: j.waiting_reason,
       next_run_at: next ? next.toISOString() : null,
       href: `#/projects/${j.project_id}?tab=backups`,
     };
@@ -333,7 +339,7 @@ export function buildDashboard(ctx: AppContext, user: { id: string; system_role:
     const newestOk = myJobs.map((j) => j.last_success_at).filter((x): x is string => Boolean(x)).sort().pop() ?? null;
     let state: DashboardProject['backups']['state'] = 'none';
     if (active.length) {
-      state = active.some((j) => j.state === 'failed') ? 'failed' : active.some((j) => j.state === 'overdue') ? 'overdue' : active.some((j) => j.state === 'running') ? 'running' : active.every((j) => j.state === 'never') ? 'never' : 'ok';
+      state = active.some((j) => j.state === 'failed') ? 'failed' : active.some((j) => j.state === 'overdue') ? 'overdue' : active.some((j) => j.state === 'running') ? 'running' : active.some((j) => j.state === 'waiting') ? 'waiting' : active.every((j) => j.state === 'never') ? 'never' : 'ok';
     }
     return {
       id: p.id,
@@ -450,7 +456,7 @@ export function buildDashboard(ctx: AppContext, user: { id: string; system_role:
       severity: j.state === 'failed' ? 'bad' : 'warn',
       kind: 'backup',
       title: j.state === 'failed' ? `Backup fehlgeschlagen: ${j.name}` : `Backup überfällig: ${j.name}`,
-      detail: [j.project.name, j.state === 'failed' ? j.last_error : j.next_run_at ? `fällig seit ${j.next_run_at.slice(0, 16).replace('T', ' ')}` : null].filter(Boolean).join(' · '),
+      detail: [j.project.name, j.state === 'failed' ? j.last_error : `wartet seit ${new Date(j.waiting_since!).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}: ${j.waiting_reason ?? ''}`].filter(Boolean).join(' · '),
       href: j.href,
       key: `backup:${j.id}`,
     });

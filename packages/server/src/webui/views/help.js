@@ -496,8 +496,8 @@ npm run build</pre>
             Agents unter Version 0.2.0 müssen einmalig von Hand aktualisiert werden.</li>
         </ol>
         <p><strong>Optional – ganz ohne Klick:</strong> Auf der Seite <em>System</em> kann das <em>automatische Update</em> eingeschaltet
-        werden. Der Server prüft dann nachts zur gewählten Stunde (Standard 03:00, Serverzeit), ob <code>main</code> neuer ist, und
-        aktualisiert sich samt Agents – höchstens einmal pro Tag, nur mit sauberem Server-Ordner und nie, während ein Agent-Auftrag läuft.
+        werden. Der Server prüft dann nachts zur gewählten Stunde (Standard 05:00, Serverzeit), ob <code>main</code> neuer ist, und
+        aktualisiert sich samt Agents – höchstens einmal pro Tag, nur mit sauberem Server-Ordner und nie, während ein Backup oder ein Agent-Auftrag läuft (dann wartet er bis zu drei Stunden).
         Standardmäßig ist es <strong>aus</strong>. Das Ergebnis steht unter „Letztes Update“.</p>
         <p class="muted">Hinweise: Der Server-Rechner braucht Zugriff auf GitHub (<code>git fetch</code>). Bei lokalen
         Änderungen im Server-Ordner bricht das Update bzw. „Agent updaten“ ab – dort nichts uncommittet liegen lassen.
@@ -540,10 +540,12 @@ npm run build</pre>
           <li><strong>Jede Maschine möglich:</strong> Die Backups liegen auf der Maschine, die du auswählst (alle eingetragenen Maschinen mit aktuellem Agent), im angegebenen Ordner – z. B. auf einem NAS-Laufwerk. Die Zugangsdaten holt der Agent beim Lauf aus dem Vault (mit den Rechten des Maschinen-Besitzers); sie werden nie gespeichert.</li>
           <li><strong>Vorhandene Backups werden erkannt:</strong> DevDeck liest den Backup-Ordner ein und übernimmt Backups des bisherigen PeeFinder-Skripts (Ordner <code>JJJJ-MM-TT_HHMMSS</code> mit <code>backup_manifest.json</code>); neue Backups landen im selben Ordner im selben Format
             (zusätzlich mit Prüfsummen). „Ordner neu einlesen“ liest erneut ein.</li>
-          <li><strong>Zeitplan:</strong> täglich, wöchentlich, alle N Stunden oder nur manuell (Serverzeit). War die Maschine zur Zeit offline, wird einmal nachgeholt.</li>
+          <li><strong>Zeitplan:</strong> täglich, wöchentlich, alle N Stunden oder nur manuell (Serverzeit). Ist die Maschine aus, steht der Job auf „wartet“ und wird einmal nachgeholt, sobald sie wieder da ist; erst nach einem Tag gilt er als überfällig.</li>
           <li><strong>Aufbewahrung:</strong> Nach einem erfolgreichen Lauf werden Backups gelöscht, die älter als die eingestellten Tage sind – die neuesten „Mindestens behalten“ bleiben immer. Gelöscht werden nur echte Backup-Ordner (Zeitstempelname mit Manifest), nie andere Dateien.</li>
           <li><strong>Prüfen:</strong> vergleicht die Prüfsummen (ältere Backups: Vollständigkeit der Tabellendateien).</li>
-          <li><strong>Fehlschläge:</strong> Schlägt eine Quelle fehl, wird kein halbes Backup abgelegt (frühere Backups bleiben unangetastet), und der Fehler steht in der Liste und im Tab <em>Backup-Log</em> (dort auch geplante Backups, die nicht gestartet werden konnten, etwa weil die Maschine offline war).</li>
+          <li><strong>Fehlschläge:</strong> Schlägt eine Quelle fehl, wird kein halbes Backup abgelegt (frühere Backups bleiben unangetastet), und der Fehler steht in der Liste und im Tab <em>Backup-Log</em>. Geplante Läufe werden nach 15 Minuten, einer und drei weiteren Stunden wiederholt.</li>
+          <li><strong>Laufwerk nicht eingebunden:</strong> Fehlen im Zielordner die bisherigen Backups samt der Markierung <code>.devdeck-backup.json</code>, bricht der Lauf mit „Zielordner nicht wiedererkannt“ ab, statt auf die Systemplatte zu schreiben (Agent ab 0.26.0).
+            Laufwerk oder Freigabe einbinden und erneut sichern. „Ziel neu beginnen …“ nur, wenn du den Ordner absichtlich geleert hast.</li>
         </ul>
         <h3>„Nur Backup“-Projekte: beliebige Dateien und Ordner</h3>
         <p>Beim Anlegen eines Projekts wählst du <strong>Coding</strong> oder <strong>Nur Backup</strong>; die Art steht in der Projektliste, im Dashboard und oben im Projekt. „Nur Backup“-Projekte haben kein Repository, nur die Tabs

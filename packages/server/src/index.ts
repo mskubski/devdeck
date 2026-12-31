@@ -24,6 +24,7 @@ import { runAutoUpdateTick } from './services/autoUpdate.js';
 import { watchUpdateConfirmation } from './services/updateConfirm.js';
 import { runScheduledBackup } from './services/backups.js';
 import { runBackupScheduleTick } from './services/projectBackups.js';
+import { applyHttpTimeouts } from './httpTimeouts.js';
 import { pruneMachineLogs } from './services/machineLogs.js';
 import { refreshConnectors } from './services/connectorCheck.js';
 import { runAllIssueSyncs } from './services/issueSync.js';
@@ -131,6 +132,7 @@ export async function startServer(
     const s = app.listen(port, host, () => resolve(s));
     s.on('error', reject);
   });
+  applyHttpTimeouts(server);
   attachRemoteRelay(server, ctx); // Fernzugriff (WebSocket-Tunnel)
   // Probestart vor einem Update: nur antworten, keine Hintergrundaufgaben (die Datenbank ist eine Kopie der echten)
   if (env.DEVDECK_TRIAL === '1') {

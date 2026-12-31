@@ -44,6 +44,8 @@ export const RESTORE_CONFIRM_PHRASE = 'Restore starten';
 /** Ordnername eines Backups: lokale Zeit wie beim bisherigen PeeFinder-Skript (YYYY-MM-DD_HHMMSS). */
 export const BUNDLE_NAME_PATTERN = /^\d{4}-\d{2}-\d{2}_\d{6}$/;
 export const BACKUP_MANIFEST_FILE = 'backup_manifest.json';
+/** Anfang der Fehlermeldung, wenn ein benutztes Ziel nicht wiederzuerkennen ist (Laufwerk nicht eingebunden); Server und Oberfläche erkennen den Fall daran. */
+export const BACKUP_TARGET_MISSING = 'Zielordner nicht wiedererkannt';
 export const BACKUP_FORMAT_VERSION = 2;
 
 const pad = (n: number): string => String(n).padStart(2, '0');
@@ -280,6 +282,8 @@ export interface BackupReport {
   size_bytes?: number;
   summary?: Record<string, unknown>;
   error?: string;
+  /** scan: welcher Ordner eingelesen wurde */
+  target_dir?: string;
   /** scan: alle gefundenen Backups; run: nur das neue */
   bundles?: BackupBundleInfo[];
   /** run im Modus „sync“ */

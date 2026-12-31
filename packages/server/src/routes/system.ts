@@ -4,6 +4,7 @@ import { asyncHandler } from '../http.js';
 import { requireSystemRole, requireUser } from '../auth/middleware.js';
 import { AppError } from '@devdeck/shared';
 import { audit } from '../services/audit.js';
+import { runningWork } from '../services/busy.js';
 import { getAutoUpdateSettings, saveAutoUpdateSettings } from '../services/autoUpdate.js';
 import { updatePending } from '../services/updateConfirm.js';
 import { getSetting } from '../services/settings.js';
@@ -48,6 +49,7 @@ export function systemRoutes(ctx: AppContext): Router {
         auto_update_hour: s.hour,
         last_update: last ? JSON.parse(last) : null,
         update_unconfirmed: updatePending(ctx),
+        running_work: runningWork(ctx),
       },
     });
   });

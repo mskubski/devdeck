@@ -19,6 +19,7 @@ import { runGitCredential } from './gitAccess.js';
 import { fetchRunSecrets } from './secretRun.js';
 import { startHeartbeat } from './heartbeat.js';
 import { startWorker } from './worker.js';
+import { startOutbox } from './backup/outbox.js';
 import { startSessionScanner } from './sessionScanner.js';
 import { startLocalApi } from './localApi.js';
 import { log, logFilePath } from './logger.js';
@@ -175,6 +176,7 @@ async function runStart(args: CliArgs): Promise<void> {
   const heartbeat = startHeartbeat(config);
   const worker = startWorker(config);
   const scanner = startSessionScanner(config);
+  const outbox = startOutbox(new ServerClient(config)); // Backup-Ergebnisse, die der Server noch nicht hat
 
   log.info(
     `läuft – Server: ${config.serverUrl}, Maschine: ${config.machineId}, ` +
@@ -186,6 +188,7 @@ async function runStart(args: CliArgs): Promise<void> {
     heartbeat.stop();
     worker.stop();
     scanner.stop();
+    outbox.stop();
     await local.close();
   });
 }

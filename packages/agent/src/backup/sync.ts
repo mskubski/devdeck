@@ -5,6 +5,7 @@ import path from 'node:path';
 import { AppError, MAX_SYNC_PROBLEMS, isPathWithin, isSafeSyncPath, syncTargetProblem, type BackupSource, type SyncResult } from '@devdeck/shared';
 import { move } from '../move.js';
 import { assertHasContent, exclusionsFor, nameMatcher, resolveSourcePath } from './paths.js';
+import { targetMissing } from './target.js';
 
 /**
  * Modus „Sync“: eine Kopie der Dateien im Klartext, die jeder Lauf auf den aktuellen Stand bringt. Übertragen wird nur, was neu oder
@@ -102,8 +103,9 @@ export const needsCopy = (e: SyncEntry, there: [number, number] | undefined): bo
 /**
  * Ziel vorbereiten. Benutzt wird nur ein neuer oder leerer Ordner oder einer, den DevDeck schon als Sync-Ziel angelegt hat –
  * so überschreibt ein falsch eingetippter Pfad nie fremde Dateien. Liefert den echten Pfad.
+ * `known`: Laut Server wurde hierhin schon gesichert – fehlt die Markierung, ist das Laufwerk vermutlich nicht eingebunden.
  */
-export function openSyncTarget(targetDir: string, jobId: string): string {
+export function openSyncTarget(targetDir: string, jobId: string, known = false): string {
   if (!path.isAbsolute(targetDir)) throw new AppError('VALIDATION', 'Der Zielordner muss ein absoluter Pfad sein');
   const check = (dir: string): void => {
     const problem = path.dirname(dir) === dir ? 'Das Wurzelverzeichnis ist als Ziel nicht zulässig' : syncTargetProblem(process.platform, dir);
@@ -116,6 +118,7 @@ export function openSyncTarget(targetDir: string, jobId: string): string {
     rest.unshift(path.basename(parent));
     parent = path.dirname(parent);
   }
+  if (known && !fs.existsSync(path.join(path.resolve(targetDir), SYNC_MARKER))) throw targetMissing(path.resolve(targetDir));
   if (!fs.existsSync(parent)) throw new AppError('NOT_FOUND', `Laufwerk des Zielordners nicht gefunden: ${targetDir}`);
   const real = path.join(fs.realpathSync(parent), ...rest);
   check(path.resolve(targetDir));
@@ -210,9 +213,9 @@ export function assertApart(sources: BackupSource[], target: string): void {
 }
 
 /** Sync innerhalb einer Maschine. */
-export async function syncLocal(options: { sources: BackupSource[]; targetDir: string; jobId: string; progress: (text: string) => void }): Promise<SyncResult> {
+export async function syncLocal(options: { sources: BackupSource[]; targetDir: string; jobId: string; targetKnown?: boolean; progress: (text: string) => void }): Promise<SyncResult> {
   assertApart(options.sources, path.resolve(options.targetDir));
-  const target = openSyncTarget(options.targetDir, options.jobId);
+  const target = openSyncTarget(options.targetDir, options.jobId, options.targetKnown);
   assertApart(options.sources, target);
   const problems = new Problems();
   options.progress('Dateien vergleichen …');

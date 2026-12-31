@@ -61,7 +61,7 @@ describe('Backup: Ordner und SQLite sichern', () => {
     expect(bundle.summary.sources).toHaveLength(2);
     const dir = path.join(target, bundle.name);
     expect(fs.readdirSync(dir).sort()).toEqual(['backup_manifest.json', 'files', 'sqlite']);
-    expect(fs.readdirSync(target).filter((n) => n.startsWith('.'))).toEqual([]); // kein Rest vom Zwischenordner
+    expect(fs.readdirSync(target).filter((n) => n.startsWith('.'))).toEqual(['.devdeck-backup.json']); // nur die Markierung, kein Rest vom Zwischenordner
 
     // Die gesicherte SQLite-Datei enthält die Daten
     const copy = new DatabaseSync(path.join(dir, 'sqlite', 'db.sqlite'), { readOnly: true });

@@ -1,6 +1,7 @@
 import type { AppContext } from '../context.js';
 import { audit } from './audit.js';
 import { getSetting, setSetting } from './settings.js';
+import { runningWork } from './busy.js';
 import { getUpdateState, getVersionInfo, startSelfUpdate } from './selfUpdate.js';
 
 export interface AutoUpdateSettings {
@@ -9,11 +10,16 @@ export interface AutoUpdateSettings {
   hour: number;
 }
 
+/** Zwei Stunden nach der Vorgabe für Backups (03:00), damit sich beide nicht in die Quere kommen. */
+const DEFAULT_HOUR = 5;
+/** Läuft zur gewählten Stunde noch etwas, wird so viele Stunden länger gewartet. */
+const EXTRA_HOURS = 3;
+
 export function getAutoUpdateSettings(ctx: AppContext): AutoUpdateSettings {
-  const hour = Number(getSetting(ctx.db, 'auto_update_hour') ?? 3);
+  const hour = Number(getSetting(ctx.db, 'auto_update_hour') ?? DEFAULT_HOUR);
   return {
     enabled: getSetting(ctx.db, 'auto_update_enabled') === '1',
-    hour: Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : 3,
+    hour: Number.isInteger(hour) && hour >= 0 && hour <= 23 ? hour : DEFAULT_HOUR,
   };
 }
 
@@ -30,16 +36,20 @@ const localDay = (d: Date): string =>
 
 /**
  * Wird alle paar Minuten aufgerufen. Höchstens ein Versuch pro Tag, nur in der gewählten Stunde,
- * nur wenn `main` neuer ist, der Ordner sauber ist und gerade kein Agent-Auftrag läuft.
+ * nur wenn `main` neuer ist, der Ordner sauber ist und gerade kein Backup und kein Agent-Auftrag läuft.
  */
 export async function runAutoUpdateTick(ctx: AppContext, now: Date = new Date()): Promise<AutoUpdateOutcome> {
   const settings = getAutoUpdateSettings(ctx);
   if (!settings.enabled) return 'disabled';
-  if (now.getHours() !== settings.hour) return 'wrong_hour';
-  const today = localDay(now);
+  const late = (now.getHours() - settings.hour + 24) % 24;
+  const today = localDay(new Date(now.getTime() - late * 3_600_000));
+  if (late > 0 && (late > EXTRA_HOURS || getSetting(ctx.db, 'auto_update_waiting') !== today)) return 'wrong_hour';
   if (getSetting(ctx.db, 'auto_update_last_check') === today) return 'already_checked';
   if (getUpdateState().state === 'running') return 'busy';
-  if (ctx.db.get(`SELECT 1 FROM agent_commands WHERE status = 'running' LIMIT 1`)) return 'busy';
+  if (runningWork(ctx).length > 0) {
+    setSetting(ctx.db, 'auto_update_waiting', today);
+    return 'busy';
+  }
 
   const info = await getVersionInfo(ctx, true);
   if (info.fetch_error) return 'unreachable'; // später in derselben Stunde erneut versuchen

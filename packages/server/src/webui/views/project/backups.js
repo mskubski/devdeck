@@ -83,6 +83,19 @@ function restoresHtml(job) {
   }).join('<br>')}</p>`;
 }
 
+/** Was gerade zu wissen ist: Ziel fehlt, Lauf wartet auf die Maschine oder wird wiederholt. */
+function noticeHtml(job, canEdit) {
+  if (job.target_missing) {
+    return `<div class="alert danger">
+      <div><strong>Zielordner nicht erreichbar.</strong> In <span class="mono">${esc(job.target_dir)}</span> fehlen die bisherigen Backups – meist ist das Laufwerk oder die Netzwerkfreigabe nicht eingebunden. Bitte einbinden, dann „Jetzt sichern“.
+      ${canEdit ? `<div style="margin-top:var(--space-2)"><button class="btn ghost sm" data-reset-target="${esc(job.id)}">${icon('refresh', { size: 14 })}Ziel neu beginnen …</button></div>` : ''}</div>
+    </div>`;
+  }
+  if (job.waiting) return `<p class="text-sm muted">Wartet seit ${fmtDate(job.waiting.since)}: ${esc(job.waiting.reason)}. Das Backup startet von selbst, sobald es geht.</p>`;
+  if (job.retry_at && !job.busy) return `<p class="text-sm muted">Letzter Lauf fehlgeschlagen, nächster Versuch: ${fmtDate(job.retry_at)}</p>`;
+  return '';
+}
+
 function jobCard(job, canEdit, canRestore) {
   const m = job.machine;
   const t = job.target_machine;
@@ -93,7 +106,7 @@ function jobCard(job, canEdit, canRestore) {
   return `
     <div class="card" data-job="${esc(job.id)}">
       <div class="card-head">
-        <h2>${esc(job.name)} ${job.sources.some((s) => s.kind === 'path') ? `<span class="badge accent">${icon(isSync ? 'refresh' : 'history', { size: 13 })}${isSync ? 'Sync' : 'Versionen'}</span>` : ''} ${job.enabled ? '' : badge('pausiert', 'warn')} ${job.busy ? badge('arbeitet …', 'warn') : ''}</h2>
+        <h2>${esc(job.name)} ${job.sources.some((s) => s.kind === 'path') ? `<span class="badge accent">${icon(isSync ? 'refresh' : 'history', { size: 13 })}${isSync ? 'Sync' : 'Versionen'}</span>` : ''} ${job.enabled ? '' : badge('pausiert', 'warn')} ${job.busy ? badge('arbeitet …', 'warn') : job.waiting ? badge(job.waiting.overdue ? 'überfällig' : 'wartet', job.waiting.overdue ? 'warn' : '') : ''}</h2>
         ${canEdit ? `<div class="btn-group">
           <button class="btn sm" data-run="${esc(job.id)}" ${job.busy || offline ? 'disabled' : ''} ${offline ? 'title="Eine beteiligte Maschine ist offline"' : ''}>${icon('plus', { size: 14 })}Jetzt sichern</button>
           ${isSync ? '' : `<button class="btn ghost sm" data-scan="${esc(job.id)}">Ordner neu einlesen</button>`}
@@ -108,6 +121,7 @@ function jobCard(job, canEdit, canRestore) {
         ${isSync ? 'Gelöschte Dateien bleiben im Ziel' : `Aufbewahrung: ${job.retention.keep_days ? `${job.retention.keep_days} Tage, mindestens ${job.retention.keep_min} Backups` : `die letzten ${job.retention.keep_min} Versionen`}`}<br>
         ${isSync ? '' : `${job.stats.count} Backups, `}${fmtBytes(job.stats.total_bytes)}${job.stats.newest_success_at ? `, letztes: ${fmtDate(job.stats.newest_success_at)}` : ''}
       </p>
+      ${noticeHtml(job, canEdit)}
       ${isSync ? '' : `<div class="text-sm replica-line" style="margin:var(--space-2) 0">
         <strong>Replik:</strong> ${job.replica
           ? `<span class="muted">${esc(job.replica.machine?.name ?? '?')}:</span> <span class="mono">${esc(job.replica.target_dir)}</span> · ${replicaStatusHtml(job.replica)}`
@@ -214,6 +228,15 @@ export async function renderBackups(el, project) {
       confirmLabel: 'Job löschen',
     });
     if (ok) act(() => del(`/api/projects/${project.id}/backup-jobs/${job.id}`, { confirm: true }), 'Job gelöscht');
+  }));
+  $$('[data-reset-target]', el).forEach((b) => b.addEventListener('click', async () => {
+    const job = find(b.dataset.resetTarget);
+    const ok = await confirmModal({
+      title: 'Ziel neu beginnen?',
+      message: `Nur wenn die bisherigen Backups in ${job.target_dir} absichtlich weg sind: DevDeck legt den Ordner beim nächsten Lauf neu an und vergisst die alten Einträge. Ist nur das Laufwerk nicht eingebunden, bitte abbrechen und es einbinden.`,
+      confirmLabel: 'Neu beginnen',
+    });
+    if (ok) act(() => patch(`/api/projects/${project.id}/backup-jobs/${job.id}`, { reset_target: true }), 'Der nächste Lauf legt den Ordner neu an');
   }));
   $$('[data-verify]', el).forEach((b) => b.addEventListener('click', () => {
     const [jobId, backupId] = b.dataset.verify.split(':');

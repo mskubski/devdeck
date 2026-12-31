@@ -349,8 +349,9 @@ Beispiel: Entwicklung auf dem Windows-PC `mauriceZ`, DevDeck läuft produktiv au
    alles. Ältere Agents werden übersprungen und müssen einmalig von Hand aktualisiert werden. Einzelne Agents gehen
    weiterhin unter **Maschinen** → „Agent updaten“. Projekt-Workspaces danach mit **Sync** (`devdeck sync`) nachziehen.
 5. **Optional – automatisches Update:** Auf der Seite **System** einschalten. Der Server prüft dann einmal pro Nacht
-   (Standard 03:00 Serverzeit, wählbar), ob `main` neuer ist, und aktualisiert sich samt Agents. Nur mit sauberem
-   Server-Ordner, mit vorherigem Backup, höchstens einmal pro Tag und nicht, während ein Agent-Auftrag läuft.
+   (Standard 05:00 Serverzeit, wählbar), ob `main` neuer ist, und aktualisiert sich samt Agents. Nur mit sauberem
+   Server-Ordner, mit vorherigem Backup, höchstens einmal pro Tag und nicht, während ein Backup oder ein Agent-Auftrag läuft
+   (dann wird bis zu drei Stunden gewartet). Beim Klick auf „Server aktualisieren“ warnt DevDeck, wenn gerade etwas läuft.
    Standardmäßig **aus**; das Ergebnis steht auf der System-Seite unter „Letztes Update“.
 
 Einmalig nötig: Der Server muss den Update-Knopf selbst erst haben. Auf dem Server-Rechner dafür einmal von Hand
@@ -379,7 +380,14 @@ Hinweise:
   **Restore** nur als Projekt-Owner in der Web-Oberfläche: Warnung, danach „Restore starten“ eintippen; vorher entsteht automatisch ein
   Sicherheits-Backup. Restore wird nie zum Testen ausgeführt.
   **Replikation:** Beim Job „Auf zweite Maschine sichern“ (bzw. für DevDeck selbst: Menü **Backups** → Karte „Replikation“, mit Übersicht über alle Projekte) legt DevDeck alle vorhandenen und künftigen Backups zusätzlich auf einer zweiten Maschine ab (Ordner frei wählbar, Agent ab 0.17.0); die Aufbewahrung wird gespiegelt, die Kopie läuft über den Server und wird per Prüfsumme kontrolliert.
-  Fehler stehen im Tab **Backup-Log** (auch geplante Backups, die nicht starten konnten, z. B. weil die Maschine offline war).
+  Fehler stehen im Tab **Backup-Log**.
+  **Wenn etwas dazwischenkommt** (Agent ab 0.26.0):
+  - **Maschine aus:** Der Job steht auf „wartet“ und startet von selbst, sobald sie wieder da ist. Erst nach einem Tag gilt er als überfällig und löst einen Alarm aus.
+  - **Lauf fehlgeschlagen:** Ein geplantes Backup wird nach 15 Minuten, dann nach einer und nach drei weiteren Stunden wiederholt. Manuell gestartete nicht.
+  - **Laufwerk oder Freigabe nicht eingebunden:** DevDeck legt in einem benutzten Zielordner die kleine Datei `.devdeck-backup.json` (Sync: `.devdeck-sync.json`) ab. Fehlt sie und fehlen
+    auch die bisherigen Backups, bricht der Lauf mit „Zielordner nicht wiedererkannt“ ab und schreibt nichts. Laufwerk einbinden und erneut sichern. Nur wenn du den Ordner absichtlich
+    geleert hast: „Ziel neu beginnen …“.
+  - **Server kurz nicht erreichbar:** Der Agent hebt das Ergebnis auf und meldet es nach. Große Dateien dürfen beliebig lange übertragen werden; abgebrochen wird erst nach 5 Minuten Stillstand.
 - **„Nur Backup“-Projekte** (Agent ab 0.25.0 auf allen beteiligten Maschinen): „Backup einrichten“ öffnen und festlegen:
   - **Was:** eine eigene Maschine und beliebig viele Dateien oder Ordner (bis 20). Eine Freigabe auf der Maschine ist nicht nötig. Gesperrt sind ganze Laufwerke, Systemordner,
     Schlüsselordner (`.ssh`, `.gnupg`, `.aws`) und der Ordner des Agents. `.env`, Schlüsseldateien, `.git` und `node_modules` bleiben weg, außer du schaltest **„Wirklich alles sichern“** ein –

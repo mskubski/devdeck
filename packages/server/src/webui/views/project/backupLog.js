@@ -28,7 +28,7 @@ export async function renderBackupLog(el, project) {
           <button class="btn ghost sm" id="btn-refresh-blog">${icon('info')}Aktualisieren</button>
         </div>
       </div>
-      <p class="text-sm muted">Alle Backup- und Restore-Läufe dieses Projekts, auch nicht gestartete geplante Backups (z. B. Maschine offline) und fehlgeschlagene Agent-Aufträge.</p>
+      <p class="text-sm muted">Alle Backup- und Restore-Läufe dieses Projekts, auch geplante Backups, die noch warten (z. B. weil die Maschine aus ist), und fehlgeschlagene Agent-Aufträge.</p>
       <div class="table-wrap">
         <table>
           <thead><tr><th>Zeit</th><th>Status</th><th>Art / Job</th><th>Maschine</th><th>Meldung</th></tr></thead>
