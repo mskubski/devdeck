@@ -116,13 +116,19 @@ describe('Dateien übertragen', () => {
   });
 
   it('langsam ist erlaubt: Die Zeitgrenze gilt nur für Stillstand', async () => {
+    // Deutlich größer als die Netzwerkpuffer: Sonst ist der Client sofort fertig und wartet nur noch auf die Antwort
+    const big = Buffer.alloc(32 * 1024 * 1024, 7);
+    fs.writeFileSync(file, big);
     let got = 0;
+    let pauseAt = 4 * 1024 * 1024;
     handler = (req, res) => {
       if (req.method === 'PUT') {
         req.on('data', (c: Buffer) => {
           got += c.length;
+          if (got < pauseAt) return;
+          pauseAt += 4 * 1024 * 1024;
           req.pause();
-          setTimeout(() => req.resume(), 15);
+          setTimeout(() => req.resume(), 300);
         });
         req.on('end', () => res.writeHead(204).end());
         return;
@@ -136,11 +142,13 @@ describe('Dateien übertragen', () => {
       };
       next();
     };
-    const started = Date.now();
-    await client.putFile('/x', file, sha, data.length, 500);
-    expect(got).toBe(data.length);
+    let started = Date.now();
+    await client.putFile('/x', file, createHash('sha256').update(big).digest('hex'), big.length, 1800);
+    expect(got).toBe(big.length);
+    expect(Date.now() - started).toBeGreaterThan(1800); // länger als die Grenze für Stillstand
+    started = Date.now();
     await client.getFile('/x', path.join(tmp, 'kopie.bin'), { sha256: sha, bytes: data.length }, 500);
-    expect(Date.now() - started).toBeGreaterThan(700); // länger als die Grenze für Stillstand
+    expect(Date.now() - started).toBeGreaterThan(500);
   });
 
   it('bricht bei Stillstand mit verständlicher Meldung ab', async () => {
