@@ -136,7 +136,7 @@ describe('Projekt-Backups', () => {
     expect(runBackupScheduleTick(srv.ctx, new Date(Date.now() + 99 * 3_600_000))).toEqual([]);
   });
 
-  it('Backup-Log zeigt Fehler, auch nicht gestartete geplante Backups (ohne Wiederholung bei jedem Tick)', async () => {
+  it('Backup-Log zeigt Fehler, auch wartende geplante Backups (ohne Wiederholung bei jedem Tick)', async () => {
     const job = (await createJob({ schedule: { mode: 'interval', time: '03:00', weekday: 1, every_hours: 1 } })).body.data;
     const run = (await srv.request('POST', `/api/projects/${projectId}/backup-jobs/${job.id}/run`, { cookie })).body.data.run_id;
     await report({ job_id: job.id, kind: 'run', run_id: run, status: 'failed', error: 'Secret SUPABASE_SERVICE_ROLE_KEY fehlt' });
@@ -145,8 +145,8 @@ describe('Projekt-Backups', () => {
     runBackupScheduleTick(srv.ctx, later);
     runBackupScheduleTick(srv.ctx, later);
     const log = (await srv.request('GET', `/api/projects/${projectId}/backup-log`, { cookie })).body.data as Array<{ level: string; message: string; title: string }>;
-    expect(log.filter((e) => e.level === 'error').map((e) => e.message).sort()).toEqual([
-      'Geplantes Backup nicht gestartet: Maschine „backup-pc“ ist nicht online',
+    expect(log.map((e) => e.message).sort()).toEqual([
+      'Maschine „backup-pc“ ist nicht online',
       'Secret SUPABASE_SERVICE_ROLE_KEY fehlt',
     ]);
   });

@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import {
   AppError,
   BACKUP_MODES,
+  BACKUP_TARGET_MISSING,
   RESTORE_CONFIRM_PHRASE,
   agentSupportsAction,
   backupSourceProblem,
@@ -47,6 +48,13 @@ export interface JobRow {
   retention_json: string;
   enabled: number;
   last_triggered_at: string | null;
+  /** 1 = im Zielordner liegen Backups dieses Jobs; fehlen sie später, ist das Laufwerk nicht eingebunden */
+  target_used: number;
+  /** Fälliger Lauf wartet, z. B. auf eine ausgeschaltete Maschine */
+  waiting_since: string | null;
+  waiting_reason: string | null;
+  /** Wiederholungen seit dem letzten planmäßigen Lauf */
+  retry_count: number;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -146,6 +154,8 @@ export interface JobInput {
   mode?: unknown;
   target_dir?: unknown;
   sources?: unknown;
+  /** Zielordner neu beginnen lassen, obwohl die bisherigen Backups fehlen */
+  reset_target?: unknown;
   schedule?: unknown;
   retention?: unknown;
   enabled?: unknown;
@@ -279,11 +289,13 @@ export function updateJob(ctx: AppContext, projectId: string, jobId: string, inp
   if (name !== job.name && ctx.db.get('SELECT 1 FROM backup_jobs WHERE project_id = ? AND name = ? AND id <> ?', projectId, name, jobId)) {
     throw new AppError('CONFLICT', 'Ein Job mit diesem Namen existiert bereits');
   }
+  const targetUsed = moved || mode !== job.mode || input.reset_target === true ? 0 : job.target_used;
   const enabled = input.enabled === undefined ? job.enabled : input.enabled === false || input.enabled === 0 ? 0 : 1;
   ctx.db.run(
-    `UPDATE backup_jobs SET name = ?, machine_id = ?, target_machine_id = ?, mode = ?, target_dir = ?, sources_json = ?, schedule_json = ?, retention_json = ?, enabled = ?, updated_at = ?
+    `UPDATE backup_jobs SET name = ?, machine_id = ?, target_machine_id = ?, mode = ?, target_dir = ?, sources_json = ?, schedule_json = ?, retention_json = ?, enabled = ?, updated_at = ?,
+       target_used = ?, waiting_since = NULL, waiting_reason = NULL, retry_count = 0
      WHERE id = ?`,
-    name, machine.id, targetMachineId, mode, targetDir, JSON.stringify(sources), JSON.stringify(schedule), JSON.stringify(retention), enabled, new Date().toISOString(), jobId,
+    name, machine.id, targetMachineId, mode, targetDir, JSON.stringify(sources), JSON.stringify(schedule), JSON.stringify(retention), enabled, new Date().toISOString(), targetUsed, jobId,
   );
   audit(ctx.db, { actor_type: actor.type, actor_id: actor.id, actor_label: actor.label, action: 'project.backup.job.update', project_id: projectId, machine_id: machine.id, target_type: 'backup_job', target_id: jobId, result: 'success', detail: { name, mode, target_dir: targetDir, ...(sources.some((s) => s.kind === 'path') ? { sources: sources.map((s) => String(s.config.path)) } : {}) } });
   return getJob(ctx, projectId, jobId);
@@ -303,8 +315,8 @@ function activeRun(ctx: AppContext, jobId: string): boolean {
   );
 }
 
-/** Backup anstoßen (Agent führt aus). Liefert die Lauf-ID. */
-export function startRun(ctx: AppContext, job: JobRow, trigger: 'manual' | 'schedule', actor: Actor): string {
+/** Backup anstoßen (Agent führt aus). `retry`: Wiederholung eines fehlgeschlagenen geplanten Laufs. Liefert die Lauf-ID. */
+export function startRun(ctx: AppContext, job: JobRow, trigger: 'manual' | 'schedule', actor: Actor, retry = false): string {
   const machine = loadMachine(ctx, job.machine_id);
   const plain = job.mode === 'versions' && !job.target_machine_id && !parse<BackupSource[]>(job.sources_json, []).some((s) => s.kind === 'path');
   assertMachineReady(machine, plain ? 'backup.run' : 'backup.receive', true);
@@ -318,7 +330,9 @@ export function startRun(ctx: AppContext, job: JobRow, trigger: 'manual' | 'sche
        VALUES (?, ?, ?, 'queued', ?, 'devdeck', ?, ?, 'Wartet auf den Agenten …')`,
       runId, job.id, job.project_id, trigger, now, now,
     );
-    ctx.db.run('UPDATE backup_jobs SET last_triggered_at = ? WHERE id = ?', now, job.id);
+    // Eine Wiederholung verschiebt den Zeitplan nicht
+    if (retry) ctx.db.run('UPDATE backup_jobs SET retry_count = retry_count + 1 WHERE id = ?', job.id);
+    else ctx.db.run('UPDATE backup_jobs SET last_triggered_at = ?, waiting_since = NULL, waiting_reason = NULL, retry_count = 0 WHERE id = ?', now, job.id);
   });
   if (job.target_machine_id) startTransfer(ctx, job, runId, actor.id, trigger);
   else enqueueCommand(ctx.db, {
@@ -328,6 +342,7 @@ export function startRun(ctx: AppContext, job: JobRow, trigger: 'manual' | 'sche
       job_id: job.id,
       run_id: runId,
       target_dir: job.target_dir,
+      target_known: job.target_used === 1,
       sources: parse(job.sources_json, []),
       retention: parse(job.retention_json, {}),
       ...(job.mode === 'sync' ? { mode: job.mode } : {}),
@@ -348,7 +363,7 @@ export function requestScan(ctx: AppContext, job: JobRow, requestedBy: string | 
   return enqueueCommand(ctx.db, {
     machineId: machine.id,
     action: 'backup.scan',
-    payload: { job_id: job.id, target_dir: job.target_dir, ...(verifyBundle ? { verify_bundle: verifyBundle } : {}) },
+    payload: { job_id: job.id, target_dir: job.target_dir, target_known: job.target_used === 1, ...(verifyBundle ? { verify_bundle: verifyBundle } : {}) },
     requestedBy,
     ttlSeconds: 7 * 86_400, // wird nachgeholt, sobald eine Offline-Maschine wieder da ist
   });
@@ -451,6 +466,8 @@ function cleanSync(raw: unknown): SyncResult {
   };
 }
 
+const markTargetUsed = (ctx: AppContext, jobId: string): void => void ctx.db.run('UPDATE backup_jobs SET target_used = 1 WHERE id = ? AND target_used = 0', jobId);
+
 /** Bei Sync ersetzt jeder Lauf den vorigen – im Verlauf bleiben die letzten Läufe und immer der letzte erfolgreiche. */
 const SYNC_HISTORY = 30;
 
@@ -460,6 +477,7 @@ export function finishSyncRun(ctx: AppContext, job: JobRow, runId: string, s: Sy
   const { db } = ctx;
   const ok = s.problem_count === 0;
   const { problems, ...numbers } = s;
+  markTargetUsed(ctx, job.id);
   const error = ok ? null : `${s.problem_count} ${s.problem_count === 1 ? 'Datei' : 'Dateien'} nicht gesichert, alle anderen sind aktuell. ${problems.slice(0, 5).join('; ')}${s.problem_count > 5 ? ' …' : ''}`.slice(0, 1000);
   db.transaction(() => {
     db.run(
@@ -526,7 +544,12 @@ export function ingestReport(ctx: AppContext, machine: MachineRecord, raw: unkno
 
   if (r.kind === 'scan') {
     if (job.mode === 'sync') return;
-    syncBundles(ctx, job, cleanBundles(r.bundles), true);
+    // Ein Auftrag von vor einem Wechsel des Zielordners sagt nichts über den neuen
+    if (typeof r.target_dir === 'string' && r.target_dir !== job.target_dir) return;
+    const bundles = cleanBundles(r.bundles);
+    // Die Aufbewahrung lässt immer mindestens ein Backup übrig: Meldet ein benutzter Ordner nichts, ist er nicht erreichbar (ältere Agents prüfen das nicht)
+    syncBundles(ctx, job, bundles, bundles.length > 0 || job.target_used === 0);
+    if (bundles.length > 0) markTargetUsed(ctx, job.id);
     requestReplicaSync(ctx, 'job', job.id);
     return;
   }
@@ -559,6 +582,7 @@ export function ingestReport(ctx: AppContext, machine: MachineRecord, raw: unkno
     }
     const bundle = cleanBundles(r.bundles)[0];
     if (!bundle) throw new AppError('VALIDATION', 'Ergebnis ohne Backup-Angaben');
+    markTargetUsed(ctx, job.id);
     db.transaction(() => {
       db.run('DELETE FROM project_backups WHERE job_id = ? AND bundle_name = ? AND id <> ?', job.id, bundle.name, run.id);
       db.run(
@@ -627,6 +651,10 @@ export function sweepStuckBackups(ctx: AppContext, now = Date.now()): number {
   const cutoff = new Date(now - 20 * 60_000).toISOString();
   const at = new Date(now).toISOString();
   const msg = STUCK_MESSAGE;
+  const stuck = ctx.db.all<JobRow>(
+    `SELECT DISTINCT j.* FROM backup_jobs j JOIN project_backups b ON b.job_id = j.id WHERE j.mode = 'versions' AND b.status IN ('queued','running') AND b.updated_at < ?`,
+    cutoff,
+  );
   const a = ctx.db.run(
     `UPDATE project_backups SET status = 'failed', error = ?, progress = NULL, finished_at = ? WHERE status IN ('queued','running') AND updated_at < ?`,
     msg, at, cutoff,
@@ -635,10 +663,35 @@ export function sweepStuckBackups(ctx: AppContext, now = Date.now()): number {
     `UPDATE backup_restores SET status = 'failed', error = ?, progress = NULL, finished_at = ? WHERE status = 'running' AND updated_at < ?`,
     msg, at, cutoff,
   );
+  // Vielleicht ist das Backup fertig geworden und nur die Meldung fehlt: Ordner einlesen, sobald die Maschine wieder da ist
+  for (const job of stuck) {
+    try {
+      const queued = ctx.db.get(
+        `SELECT 1 FROM agent_commands WHERE machine_id = ? AND action = 'backup.scan' AND status IN ('queued','running') AND json_extract(payload_json, '$.job_id') = ?`,
+        storageMachineId(job), job.id,
+      );
+      if (!queued) requestScan(ctx, job, null);
+    } catch {
+      /* Maschine entfernt oder Agent zu alt */
+    }
+  }
   return a.changes + b.changes;
 }
 
-/** Zeitplan-Tick (jede Minute): fällige Jobs starten, sofern die Maschine online ist; sonst wird beim nächsten Tick nachgeholt. */
+/** Wartezeiten nach einem fehlgeschlagenen geplanten Lauf (Minuten), danach erst wieder nach Zeitplan. */
+const RETRY_AFTER_MIN = [15, 60, 180];
+const RETRY_WINDOW_MS = 24 * 3_600_000;
+
+/** Wann ein fehlgeschlagener geplanter Lauf wiederholt wird; null = gar nicht. Ein Sync, bei dem nur einzelne Dateien fehlen, zählt nicht dazu. */
+function nextRetry(job: JobRow, run: Pick<BackupRow, 'status' | 'trigger_kind' | 'finished_at' | 'summary_json'> | undefined, now: Date): Date | null {
+  const wait = RETRY_AFTER_MIN[job.retry_count];
+  if (wait === undefined || job.enabled !== 1 || !run?.finished_at || run.status !== 'failed' || run.trigger_kind !== 'schedule' || run.summary_json) return null;
+  if (parse<BackupSchedule | null>(job.schedule_json, null)?.mode === 'off') return null;
+  const failed = Date.parse(run.finished_at);
+  return now.getTime() - failed > RETRY_WINDOW_MS ? null : new Date(failed + wait * 60_000);
+}
+
+/** Zeitplan-Tick (jede Minute): fällige Jobs starten; ist die Maschine aus, wartet der Job und wird nachgeholt. Fehlgeschlagene Läufe werden wiederholt. */
 export function runBackupScheduleTick(ctx: AppContext, now = new Date()): string[] {
   sweepStuckBackups(ctx, now.getTime());
   sweepTransfers(ctx);
@@ -646,32 +699,37 @@ export function runBackupScheduleTick(ctx: AppContext, now = new Date()): string
   const jobs = ctx.db.all<JobRow>('SELECT * FROM backup_jobs WHERE enabled = 1 AND project_id IN (SELECT id FROM projects WHERE deleted_at IS NULL)');
   for (const job of jobs) {
     const schedule = parse<BackupSchedule | null>(job.schedule_json, null);
-    if (!schedule || !isBackupDue(schedule, job.last_triggered_at, now)) continue;
+    const system: Actor = { id: null, label: 'zeitplan', type: 'system' };
+    if (!schedule || !isBackupDue(schedule, job.last_triggered_at, now)) {
+      if (job.waiting_since) ctx.db.run('UPDATE backup_jobs SET waiting_since = NULL, waiting_reason = NULL WHERE id = ?', job.id);
+      const last = ctx.db.get<BackupRow>('SELECT * FROM project_backups WHERE job_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1', job.id);
+      const at = nextRetry(job, last, now);
+      if (!at || at > now) continue;
+      try {
+        startRun(ctx, job, 'schedule', system, true);
+        started.push(job.id);
+      } catch {
+        /* Maschine gerade nicht erreichbar: nächster Tick */
+      }
+      continue;
+    }
     try {
-      startRun(ctx, job, 'schedule', { id: null, label: 'zeitplan', type: 'system' });
+      startRun(ctx, job, 'schedule', system);
       started.push(job.id);
     } catch (err) {
-      // Wird beim nächsten Tick erneut versucht; der Grund erscheint (höchstens alle 6 Stunden einmal) im Backup-Log
-      const reason = err instanceof AppError ? err.message : 'Unerwarteter Fehler beim Start';
-      if (!(err instanceof AppError && err.code === 'CONFLICT')) {
-        const since = new Date(now.getTime() - 6 * 3_600_000).toISOString();
-        const seen = ctx.db.get(
-          `SELECT 1 FROM project_backups WHERE job_id = ? AND trigger_kind = 'schedule' AND status = 'failed' AND error = ? AND created_at > ?`,
-          job.id, `Geplantes Backup nicht gestartet: ${reason}`, since,
-        );
-        if (!seen) {
-          const at = now.toISOString();
-          ctx.db.run(
-            `INSERT INTO project_backups (id, job_id, project_id, status, trigger_kind, origin, created_at, updated_at, finished_at, error)
-             VALUES (?, ?, ?, 'failed', 'schedule', 'devdeck', ?, ?, ?, ?)`,
-            randomUUID(), job.id, job.project_id, at, at, at, `Geplantes Backup nicht gestartet: ${reason}`,
-          );
-        }
-      }
+      // Kein fehlgeschlagener Lauf, sondern „wartet“: Der nächste Tick versucht es erneut, Alarm gibt es erst nach einem Tag
+      if (err instanceof AppError && err.code === 'CONFLICT') continue;
+      ctx.db.run(
+        'UPDATE backup_jobs SET waiting_since = COALESCE(waiting_since, ?), waiting_reason = ? WHERE id = ?',
+        now.toISOString(), err instanceof AppError ? err.message : 'Unerwarteter Fehler beim Start', job.id,
+      );
     }
   }
   return started;
 }
+
+/** Eine ausgeschaltete Maschine ist kein Fehler – erst wenn ein Lauf einen Tag lang nicht nachgeholt wurde. */
+export const waitingTooLong = (since: string, now: Date): boolean => now.getTime() - Date.parse(since) > 24 * 3_600_000;
 
 // ── Ausgabe für die Oberfläche ──
 
@@ -704,6 +762,9 @@ export function jobDto(ctx: AppContext, job: JobRow, now = new Date()): Record<s
     replica: replicaDto(ctx, getReplica(ctx, 'job', job.id)),
     last_triggered_at: job.last_triggered_at,
     next_run_at: job.enabled === 1 ? nextScheduledRun(schedule, job.last_triggered_at, now)?.toISOString() ?? null : null,
+    waiting: job.enabled === 1 && job.waiting_since ? { since: job.waiting_since, reason: job.waiting_reason, overdue: waitingTooLong(job.waiting_since, now) } : null,
+    retry_at: nextRetry(job, backups[0], now)?.toISOString() ?? null,
+    target_missing: backups[0]?.status === 'failed' && (backups[0].error ?? '').startsWith(BACKUP_TARGET_MISSING),
     busy: backups.some((b) => b.status === 'queued' || b.status === 'running') || restores.some((r) => r.status === 'running'),
     stats: { count: ok.length, newest_success_at: ok[0]?.created_at ?? null, total_bytes: job.mode === 'sync' ? (ok[0]?.size_bytes ?? 0) : ok.reduce((n, b) => n + (b.size_bytes ?? 0), 0) },
     backups: backups.map((b) => ({
@@ -952,7 +1013,11 @@ export function backupLog(ctx: AppContext, projectId: string, limit = 200): Back
       title: r.status === 'failed' ? 'Restore fehlgeschlagen' : 'Restore abgeschlossen', message: r.error ?? r.bundle_name });
   }
   // Ohne json_extract-Join: Aufträge der Job-Maschinen einmal gefiltert holen (begrenzt) und im Speicher den Jobs zuordnen
-  const jobs = ctx.db.all<{ id: string; name: string; machine_id: string; target_machine_id: string | null }>('SELECT id, name, machine_id, target_machine_id FROM backup_jobs WHERE project_id = ?', projectId);
+  const jobs = ctx.db.all<JobRow & { machine: string | null }>('SELECT j.*, m.name AS machine FROM backup_jobs j LEFT JOIN machines m ON m.id = j.machine_id WHERE j.project_id = ?', projectId);
+  for (const j of jobs) {
+    if (!j.waiting_since || j.enabled !== 1) continue;
+    out.push({ at: j.waiting_since, kind: 'backup', level: waitingTooLong(j.waiting_since, new Date()) ? 'error' : 'info', job: j.name, machine: j.machine, title: 'Geplantes Backup wartet', message: j.waiting_reason });
+  }
   const jobById = new Map(jobs.map((j) => [j.id, j]));
   const machineIds = [...new Set(jobs.flatMap((j) => [j.machine_id, j.target_machine_id ?? j.machine_id]))];
   const cmds: Array<{ at: string; action: string; status: string; error: string | null; job: string | null; machine: string | null }> = [];

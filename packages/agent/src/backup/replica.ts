@@ -3,7 +3,7 @@ import path from 'node:path';
 import { AppError, BACKUP_MANIFEST_FILE, isReplicableBundleName, type TransferFile } from '@devdeck/shared';
 import type { ServerClient } from '../client.js';
 import { listFiles, safeJoin, sha256File } from './fsutil.js';
-import { checkTargetDir } from './run.js';
+import { checkTargetDir } from './target.js';
 import { move } from '../move.js';
 
 /**
@@ -54,7 +54,7 @@ export function pruneReplica(targetDirRaw: string, keep: string[], del: boolean,
 export async function exportBundle(client: ServerClient, p: { replicaId: string; targetDir: string; bundle: string }): Promise<{ files: number; bytes: number }> {
   const base = `/api/agent/replicas/${encodeURIComponent(p.replicaId)}/staging/${encodeURIComponent(p.bundle)}`;
   const files = await uploadBundle(client, base, p);
-  const res = await client.request('POST', `${base}/complete`, { body: { files }, timeoutMs: 60_000 });
+  const res = await client.request('POST', `${base}/complete`, { body: { files }, timeoutMs: 290_000 });
   if (res.status !== 200) throw new AppError('INTERNAL', res.error?.message ?? `Übergabe nicht bestätigt (HTTP ${res.status})`);
   return { files: files.length, bytes: files.reduce((n, f) => n + f.bytes, 0) };
 }

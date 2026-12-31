@@ -141,6 +141,28 @@ describe('Web-UI im Browser', () => {
     expect(await page.locator('[data-restore], [data-replica], [data-verify], [data-scan]').count()).toBe(0);
     await shot('nur-backup-projekt');
 
+    // Hinweise am Job: Laufwerk fehlt (mit Neuanfang), wartet auf die Maschine, wird wiederholt
+    const show = async (text: string, name: string): Promise<void> => {
+      await page.reload();
+      await page.locator('.card[data-job]', { hasText: text }).waitFor();
+      await shot(name);
+    };
+    const ended = new Date().toISOString();
+    srv.ctx.db.run(`UPDATE project_backups SET status='failed', trigger_kind='schedule', finished_at=?, error='Quelle nicht gefunden'`, ended);
+    srv.ctx.db.run(`UPDATE backup_jobs SET schedule_json='{"mode":"daily","time":"03:00","weekday":1,"every_hours":24}'`);
+    await show('nächster Versuch', 'backup-wiederholung');
+    srv.ctx.db.run(`UPDATE backup_jobs SET waiting_since=?, waiting_reason='Maschine „nas“ ist nicht online'`, ended);
+    await show('Maschine „nas“ ist nicht online', 'backup-wartet');
+    srv.ctx.db.run(`UPDATE project_backups SET error='Zielordner nicht wiedererkannt: …'`);
+    srv.ctx.db.run('UPDATE backup_jobs SET waiting_since=NULL, target_used=1');
+    await show('Zielordner nicht erreichbar', 'backup-ziel-fehlt');
+    await page.click('[data-reset-target]');
+    await page.locator('.modal', { hasText: 'Ziel neu beginnen?' }).locator('button', { hasText: 'Neu beginnen' }).click();
+    await expect.poll(() => srv.ctx.db.get<{ u: number }>('SELECT target_used AS u FROM backup_jobs')?.u).toBe(0);
+    srv.ctx.db.run(`UPDATE project_backups SET status='success', error=NULL`); // unten gilt jeder sichtbare Fehlertext als Seitenfehler
+    await page.reload();
+    await page.waitForSelector('.modal', { state: 'detached' });
+
     // Bearbeiten zeigt den gespeicherten Stand
     await page.click('[data-edit]');
     await page.waitForSelector('#path-form');

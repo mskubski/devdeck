@@ -9,8 +9,8 @@ import { appsCell } from './project/apps.js';
 
 const MON_LABEL = { ok: 'OK', warn: 'Warnung', error: 'Ausfall', unknown: 'unbekannt' };
 const MON_CLASS = { ok: 'ok', warn: 'warn', error: 'bad', unknown: 'unknown' };
-const JOB_LABEL = { ok: 'OK', failed: 'Fehlgeschlagen', running: 'Läuft', never: 'Noch nie gelaufen', overdue: 'Überfällig', none: 'Kein Backup' };
-const JOB_CLASS = { ok: 'ok', failed: 'bad', running: 'accent', never: 'warn', overdue: 'warn', none: '' };
+const JOB_LABEL = { ok: 'OK', failed: 'Fehlgeschlagen', running: 'Läuft', never: 'Noch nie gelaufen', waiting: 'Wartet', overdue: 'Überfällig', none: 'Kein Backup' };
+const JOB_CLASS = { ok: 'ok', failed: 'bad', running: 'accent', never: 'warn', waiting: '', overdue: 'warn', none: '' };
 const WS_CLASS = { ready: 'ok', warning: 'warn', blocked: 'bad' };
 const n = (v) => (Number.isFinite(Number(v)) ? Math.trunc(Number(v)) : 0);
 
@@ -132,7 +132,7 @@ function jobRows(jobs) {
     <tr>
       <td><a class="link" href="${shortHref(j.href)}"><strong>${esc(j.name)}</strong></a><div class="text-sm muted">${esc(j.project.name)}${j.enabled ? '' : ' · aus'}</div></td>
       <td class="text-sm muted">${esc(j.machine ?? '–')}${j.target_machine ? ` → ${esc(j.target_machine)}` : ''}${j.mode === 'sync' ? '<div>Sync</div>' : ''}</td>
-      <td><span class="badge ${JOB_CLASS[j.state] ?? ''}" title="${esc(j.last_error ?? '')}">${esc(JOB_LABEL[j.state] ?? j.state)}</span></td>
+      <td><span class="badge ${JOB_CLASS[j.state] ?? ''}" title="${esc(j.last_error ?? (j.state === 'waiting' || j.state === 'overdue' ? j.waiting_reason : null) ?? '')}">${esc(JOB_LABEL[j.state] ?? j.state)}</span></td>
       <td class="text-sm">${j.last_run_at ? `${esc(fmtDate(j.last_run_at))}<div class="muted">${esc(j.last_status === 'success' ? 'erfolgreich' : j.last_status === 'failed' ? 'fehlgeschlagen' : j.last_status ?? '')}</div>` : '<span class="muted">–</span>'}</td>
       <td class="text-sm muted">${j.last_success_at ? esc(timeAgo(j.last_success_at)) : '–'}${j.last_size_bytes ? `<div>${esc(fmtBytes(j.last_size_bytes))}</div>` : ''}</td>
       <td class="text-sm muted">${j.next_run_at ? esc(fmtDate(j.next_run_at)) : '–'}</td>

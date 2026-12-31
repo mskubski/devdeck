@@ -153,10 +153,10 @@ describe('Über den Server', () => {
     for (const c of res.body.data as Array<{ id: string; action: string; payload: Record<string, any> }>) {
       await srv.request('POST', `/api/agent/commands/${c.id}/result`, { token: m.token, body: { status: 'done', data: { started: true } } });
       const p = c.payload;
-      const t: TransferPayload = { jobId: p.job_id, runId: p.run_id, mode: p.mode, targetDir: p.target_dir ?? '', trigger: p.trigger, cursor: p.cursor ?? null, bundle: p.bundle ?? null, retention: p.retention };
+      const t: TransferPayload = { jobId: p.job_id, runId: p.run_id, mode: p.mode, targetDir: p.target_dir ?? '', trigger: p.trigger, cursor: p.cursor ?? null, bundle: p.bundle ?? null, retention: p.retention, targetKnown: p.target_known === true };
       if (c.action === 'backup.receive') await receiveStep(m.client, p.step, t);
       else if (c.action === 'backup.run' && p.transfer) await sendStep(m.client, m.config, { ...t, sources: p.sources }, 5);
-      else if (c.action === 'backup.run') await runBackupJob({ client: m.client, config: m.config, jobId: p.job_id, runId: p.run_id, targetDir: p.target_dir, sources: p.sources, retention: p.retention, trigger: p.trigger, mode: p.mode });
+      else if (c.action === 'backup.run') await runBackupJob({ client: m.client, config: m.config, jobId: p.job_id, runId: p.run_id, targetDir: p.target_dir, sources: p.sources, retention: p.retention, trigger: p.trigger, mode: p.mode, targetKnown: p.target_known === true });
     }
   };
 
@@ -242,6 +242,38 @@ describe('Über den Server', () => {
     expect(job.backups[0]).toMatchObject({ status: 'success', error: null });
     expect(fs.readdirSync(path.join(out, job.backups[0].bundle_name, 'files'))).toHaveLength(2);
   });
+
+  it.each([
+    ['Sync auf derselben Maschine', { mode: 'sync' }],
+    ['Sync auf einer anderen Maschine', { mode: 'sync', target: true }],
+    ['Versionen auf derselben Maschine', {}],
+    ['Versionen auf einer anderen Maschine', { target: true }],
+  ])('%s: Ist das Laufwerk nicht eingebunden, wird nichts geschrieben; danach geht es weiter', async (_name, { target, ...extra }: { target?: boolean; mode?: string }) => {
+    const id = await createJob({ ...extra, ...(target ? { target_machine_id: dst.id } : {}) });
+    expect((await backup(id)).backups[0].status).toBe('success');
+    await new Promise((r) => setTimeout(r, 1100)); // Backups heißen nach der Sekunde
+
+    fs.renameSync(out, `${out}-weg`);
+    fs.mkdirSync(out); // der leere Einhängepunkt
+    let job = await backup(id);
+    expect(job.backups[0].error).toMatch(/^Zielordner nicht wiedererkannt/);
+    expect(job.target_missing).toBe(true);
+    expect(fs.readdirSync(out)).toEqual([]);
+    expect(job.stats.count).toBe(1);
+
+    fs.rmdirSync(out);
+    fs.renameSync(`${out}-weg`, out);
+    await new Promise((r) => setTimeout(r, 1100)); // sonst steht der fehlgeschlagene Lauf derselben Sekunde weiter oben
+    job = await backup(id);
+    expect(job.backups[0]).toMatchObject({ status: 'success', error: null });
+    expect(job.target_missing).toBe(false);
+
+    // Absichtlich geleert: Der Nutzer lässt das Ziel ausdrücklich neu beginnen
+    fs.renameSync(out, `${out}-alt`);
+    await srv.request('PATCH', `/api/projects/${projectId}/backup-jobs/${id}`, { cookie, body: { reset_target: true } });
+    await new Promise((r) => setTimeout(r, 1100));
+    expect((await backup(id)).backups[0]).toMatchObject({ status: 'success', error: null });
+  }, 30_000);
 
   it('Fehler in der Quelle landen am Lauf, der Zwischenspeicher wird geleert', async () => {
     const id = await createJob({ mode: 'sync', target_machine_id: dst.id });

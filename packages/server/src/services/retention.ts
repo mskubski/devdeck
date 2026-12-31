@@ -10,7 +10,11 @@ export interface RetentionResult {
   commands: number;
   audit: number;
   git_metadata: number;
+  failed_backups: number;
 }
+
+/** Fehlgeschlagene Läufe je Backup-Job, die in der Liste bleiben (erfolgreiche räumt die Aufbewahrung des Jobs auf). */
+const FAILED_RUNS_KEPT = 30;
 
 /** Tage aus Einstellung `key` (Tabelle settings), sonst Umgebungsvariable, sonst Vorgabe. Ungültig/<1 → Vorgabe. */
 function days(db: Database, key: string, env: string, fallback: number): number {
@@ -54,5 +58,14 @@ export function runRetention(db: Database, now = Date.now()): RetentionResult {
          FROM git_metadata)
        WHERE rn > 1 LIMIT ?)`,
   );
-  return { commands, audit, git_metadata };
+  const failed_backups = deleteBatched(
+    db,
+    `DELETE FROM project_backups WHERE id IN (
+       SELECT id FROM (
+         SELECT id, ROW_NUMBER() OVER (PARTITION BY job_id ORDER BY created_at DESC, rowid DESC) AS rn
+         FROM project_backups WHERE status = 'failed')
+       WHERE rn > ? LIMIT ?)`,
+    FAILED_RUNS_KEPT,
+  );
+  return { commands, audit, git_metadata, failed_backups };
 }

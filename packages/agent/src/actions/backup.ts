@@ -11,7 +11,8 @@ import { resolveWorkspacePath } from './workspaceStatus.js';
 import { collectFacts } from '../facts.js';
 import { scanBundles, verifyBundleDir } from '../backup/bundle.js';
 import { safeJoin } from '../backup/fsutil.js';
-import { checkTargetDir, claimJob, releaseJob, Reporter, runBackupJob } from '../backup/run.js';
+import { claimJob, releaseJob, Reporter, runBackupJob } from '../backup/run.js';
+import { assertKnownTarget, checkTargetDir } from '../backup/target.js';
 import { runRestoreJob } from '../backup/restore.js';
 import { receiveStep, sendStep, type TransferPayload } from '../backup/transfer.js';
 import { exportBundle, importBundle, pruneReplica } from '../backup/replica.js';
@@ -104,6 +105,8 @@ registerAction('backup.detect', async (ctx) => {
 registerAction('backup.scan', async (ctx) => {
   const jobId = str(ctx.payload.job_id, 'job_id');
   const targetDir = checkTargetDir(str(ctx.payload.target_dir, 'target_dir'));
+  // Nicht eingebundenes Laufwerk: Fehler melden statt „keine Backups“, sonst verschwänden die Einträge aus der Liste
+  if (ctx.payload.target_known === true) assertKnownTarget(targetDir);
   const bundles: BackupBundleInfo[] = scanBundles(targetDir);
   const verifyName = typeof ctx.payload.verify_bundle === 'string' ? ctx.payload.verify_bundle : null;
   if (verifyName) {
@@ -112,7 +115,7 @@ registerAction('backup.scan', async (ctx) => {
     bundle.verify = await verifyBundleDir(safeJoin(targetDir, verifyName));
   }
   const reporter = new Reporter(ctx.client, { job_id: jobId, kind: 'scan' });
-  await reporter.send({ bundles });
+  await reporter.send({ bundles, target_dir: String(ctx.payload.target_dir) });
   return { bundles: bundles.length, target_dir: targetDir };
 });
 
@@ -123,6 +126,7 @@ const transferPayload = (p: Record<string, unknown>, jobId: string, runId: strin
   cursor: typeof p.cursor === 'string' ? p.cursor : null,
   bundle: typeof p.bundle === 'string' ? p.bundle : null,
   retention: normalizeBackupRetention(p.retention),
+  targetKnown: p.target_known === true,
 });
 
 /** Lauf im Hintergrund; Ergebnis und Fehler meldet er selbst. */
@@ -159,7 +163,7 @@ registerAction('backup.run', async (ctx) => {
     return { started: true };
   }
   void runBackupJob({
-    client: ctx.client, config: ctx.config, jobId, runId, targetDir, sources, retention, mode,
+    client: ctx.client, config: ctx.config, jobId, runId, targetDir, sources, retention, mode, targetKnown: ctx.payload.target_known === true,
     trigger: typeof ctx.payload.trigger === 'string' ? ctx.payload.trigger : 'manual',
   }).catch((err) => {
     releaseJob(jobId);

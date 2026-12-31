@@ -756,6 +756,18 @@ const MIGRATIONS: string[] = [
     created_at TEXT NOT NULL
   );
   `,
+  // v35 – verlässliche Backups: benutztes Ziel merken (nicht eingebundenes Laufwerk erkennen), Warten auf die Maschine, Wiederholungen
+  `
+  ALTER TABLE backup_jobs ADD COLUMN target_used INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE backup_jobs ADD COLUMN waiting_since TEXT;
+  ALTER TABLE backup_jobs ADD COLUMN waiting_reason TEXT;
+  ALTER TABLE backup_jobs ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0;
+  -- nur wenn seit der letzten Änderung des Jobs gesichert wurde: davor kann es ein anderer Ordner gewesen sein
+  UPDATE backup_jobs SET target_used = 1 WHERE EXISTS (
+    SELECT 1 FROM project_backups b WHERE b.job_id = backup_jobs.id AND b.status = 'success' AND b.created_at >= backup_jobs.updated_at);
+  -- „Maschine war aus“ stand bisher alle 6 Stunden als fehlgeschlagener Lauf in der Liste
+  DELETE FROM project_backups WHERE status = 'failed' AND trigger_kind = 'schedule' AND error LIKE 'Geplantes Backup nicht gestartet: %';
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { Server } from 'node:http';
 import { createServerContext } from '../src/index.js';
 import { createApp } from '../src/app.js';
+import { applyHttpTimeouts } from '../src/httpTimeouts.js';
 import { attachRemoteRelay } from '../src/services/remoteRelay.js';
 import type { AppContext } from '../src/context.js';
 
@@ -54,6 +55,7 @@ export async function startTestServer(
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
     s.on('error', reject);
   });
+  applyHttpTimeouts(server);
   attachRemoteRelay(server, ctx);
   const address = server.address();
   if (address === null || typeof address === 'string') throw new Error('Kein Port');

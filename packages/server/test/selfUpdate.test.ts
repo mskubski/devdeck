@@ -263,7 +263,7 @@ describe('System-Update per Knopfdruck', () => {
 
     it('speichert Einstellungen, validiert und merkt das Ergebnis des letzten Updates', async () => {
       let s = (await srv.request('GET', '/api/system/settings', { cookie })).body.data;
-      expect(s).toMatchObject({ auto_update_enabled: false, auto_update_hour: 3, last_update: null });
+      expect(s).toMatchObject({ auto_update_enabled: false, auto_update_hour: 5, last_update: null });
       expect((await srv.request('PUT', '/api/system/settings', { cookie, body: { auto_update_hour: 25 } })).status).toBe(400);
       expect((await srv.request('PUT', '/api/system/settings', { cookie, body: { auto_update_enabled: true, auto_update_hour: 4 } })).status).toBe(200);
       publish(2);
@@ -314,6 +314,12 @@ describe('System-Update per Knopfdruck', () => {
         new Date().toISOString(),
       );
       expect(await runAutoUpdateTick(srv.ctx)).toBe('busy');
+      // Die gewählte Stunde ist vorbei, der Auftrag fertig: heute wird noch nachgeholt, aber höchstens drei Stunden lang
+      srv.ctx.db.run(`UPDATE agent_commands SET status = 'done'`);
+      const later = (h: number) => new Date(Date.now() + h * 3_600_000);
+      expect(await runAutoUpdateTick(srv.ctx, later(4))).toBe('wrong_hour');
+      expect(await runAutoUpdateTick(srv.ctx, later(2))).toBe('up_to_date');
+      expect(await runAutoUpdateTick(srv.ctx, later(3))).toBe('already_checked');
     });
   });
 });

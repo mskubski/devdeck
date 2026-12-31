@@ -8,7 +8,8 @@ import { scanBundles } from './bundle.js';
 import { sha256File } from './fsutil.js';
 import { agentDir, spoolDir } from './paths.js';
 import { downloadBundle, uploadBundle } from './replica.js';
-import { applyRetentionTo, checkTargetDir, createBackup, Reporter } from './run.js';
+import { applyRetentionTo, createBackup, Reporter } from './run.js';
+import { markBackupTarget, openBackupTarget } from './target.js';
 import { buildIndex, collectSources, openSyncTarget, packChanged, Problems, unpackInto, type PackedFile, type SyncIndex } from './sync.js';
 
 /**
@@ -26,6 +27,8 @@ export interface TransferPayload {
   cursor: string | null;
   bundle: string | null;
   retention: BackupRetention;
+  /** Laut Server liegen im Ziel schon Backups */
+  targetKnown?: boolean;
 }
 
 const INDEX_FILE = 'index.json';
@@ -52,9 +55,32 @@ async function download(client: ServerClient, runId: string, dir: string, names:
   }
 }
 
-async function complete(client: ServerClient, runId: string, body: Record<string, unknown>): Promise<void> {
-  const res = await client.request('POST', `${baseOf(runId)}/complete`, { body, timeoutMs: 60_000 });
-  if (res.status !== 200) throw new AppError('INTERNAL', res.error?.message ?? `Übergabe nicht bestätigt (HTTP ${res.status})`);
+/** Wartezeiten zwischen den Versuchen; zusammen gut fünf Minuten, so lange dauert ein Neustart des Servers höchstens. */
+export const COMPLETE_RETRY_MS = [2_000, 5_000, 15_000, 30_000, 60_000, 90_000, 120_000];
+
+/**
+ * Schritt beim Server abschließen. Ist er kurz nicht erreichbar, wird wiederholt. Kam ein Versuch ohne Antwort doch an, ist der Server
+ * schon einen Schritt weiter und lehnt die Wiederholung ab (`step`/`cursor` passen nicht mehr) – dann ist alles in Ordnung.
+ */
+export async function complete(client: ServerClient, p: Pick<TransferPayload, 'runId' | 'cursor'>, stepName: 'index' | 'send' | 'store', body: Record<string, unknown>): Promise<void> {
+  let unanswered = false;
+  for (let attempt = 0; ; attempt += 1) {
+    let failure: AppError;
+    try {
+      const res = await client.request('POST', `${baseOf(p.runId)}/complete`, { body: { ...body, step: stepName, cursor: p.cursor }, timeoutMs: 290_000 });
+      if (res.status === 200) return;
+      if (unanswered && [403, 404, 409].includes(res.status)) return;
+      failure = new AppError('INTERNAL', res.error?.message ?? `Übergabe nicht bestätigt (HTTP ${res.status})`);
+      if (res.status < 500) throw failure;
+    } catch (err) {
+      if (!(err instanceof AppError) || err.code !== 'AGENT_OFFLINE') throw err;
+      failure = err;
+      unanswered = true;
+    }
+    const wait = COMPLETE_RETRY_MS[attempt];
+    if (wait === undefined) throw failure;
+    await new Promise((resolve) => setTimeout(resolve, wait));
+  }
 }
 
 const readJson = <T>(file: string): T => JSON.parse(fs.readFileSync(file, 'utf8')) as T;
@@ -86,12 +112,12 @@ export function sendStep(client: ServerClient, config: AgentConfig, p: TransferP
     await reporter.send({ status: 'running', progress: 'Lese die Dateien …' });
     if (p.mode === 'versions') {
       const { bundle } = await createBackup(
-        { client, config, jobId: p.jobId, runId: p.runId, targetDir: spool, sources: p.sources, retention: p.retention, trigger: p.trigger, applyRetention: false },
+        { client, config, jobId: p.jobId, runId: p.runId, targetDir: spool, sources: p.sources, retention: p.retention, trigger: p.trigger, applyRetention: false, spool: true },
         reporter,
       );
       reporter.progress('Übertrage auf die Ziel-Maschine …');
       const files = await uploadBundle(client, baseOf(p.runId), { targetDir: spool, bundle: bundle.name });
-      await complete(client, p.runId, { files, bundle: bundle.name });
+      await complete(client, p, 'send', { files, bundle: bundle.name });
       return;
     }
     await download(client, p.runId, spool, [INDEX_FILE]);
@@ -106,7 +132,7 @@ export function sendStep(client: ServerClient, config: AgentConfig, p: TransferP
       reporter.progress(`Übertrage ${pack.files.length} Dateien …`);
       files.push(await upload(client, p.runId, spool, DATA_FILE), await upload(client, p.runId, spool, LIST_FILE));
     }
-    await complete(client, p.runId, {
+    await complete(client, p, 'send', {
       files, next: pack.next,
       total: { files: listing.entries.length, bytes: listing.bytes, links: listing.links },
       problem_count: problems.count, problems: problems.list,
@@ -119,16 +145,17 @@ export function receiveStep(client: ServerClient, kind: 'index' | 'store', p: Tr
   return step(client, p, async (spool, reporter) => {
     if (kind === 'index') {
       await reporter.send({ status: 'running', progress: 'Prüfe das Ziel …' });
-      const index = await buildIndex(openSyncTarget(p.targetDir, p.jobId));
+      const index = await buildIndex(openSyncTarget(p.targetDir, p.jobId, p.targetKnown));
       fs.writeFileSync(path.join(spool, INDEX_FILE), JSON.stringify(index), { mode: 0o600 });
-      await complete(client, p.runId, { files: [await upload(client, p.runId, spool, INDEX_FILE)] });
+      await complete(client, p, 'index', { files: [await upload(client, p.runId, spool, INDEX_FILE)] });
       return;
     }
     await reporter.send({ status: 'running', progress: 'Lege die Dateien im Ziel ab …' });
     if (p.mode === 'versions') {
-      const targetDir = checkTargetDir(p.targetDir);
       if (!p.bundle) throw new AppError('VALIDATION', 'Name des Backups fehlt');
+      const targetDir = openBackupTarget(p.targetDir, p.targetKnown === true);
       await downloadBundle(client, baseOf(p.runId), { targetDir, bundle: p.bundle });
+      markBackupTarget(targetDir, p.jobId);
       const deleted = applyRetentionTo(targetDir, p.retention);
       const bundle = scanBundles(targetDir).find((b) => b.name === p.bundle);
       if (!bundle) throw new AppError('INTERNAL', 'Das Backup wurde geschrieben, ist aber nicht lesbar');
@@ -137,10 +164,10 @@ export function receiveStep(client: ServerClient, kind: 'index' | 'store', p: Tr
       log.info(`Backup ${bundle.name} von einer anderen Maschine abgelegt (${bundle.size_bytes} Bytes), ${deleted.length} alte gelöscht`);
       return;
     }
-    const target = openSyncTarget(p.targetDir, p.jobId);
+    const target = openSyncTarget(p.targetDir, p.jobId, true); // der Schritt `index` hat es vorbereitet
     await download(client, p.runId, spool, [DATA_FILE, LIST_FILE]);
     const problems = new Problems();
     const r = await unpackInto(target, path.join(spool, DATA_FILE), readJson<PackedFile[]>(path.join(spool, LIST_FILE)), problems, (t) => reporter.progress(t));
-    await complete(client, p.runId, { stored: r.stored, bytes: r.bytes, problem_count: problems.count, problems: problems.list });
+    await complete(client, p, 'store', { stored: r.stored, bytes: r.bytes, problem_count: problems.count, problems: problems.list });
   });
 }

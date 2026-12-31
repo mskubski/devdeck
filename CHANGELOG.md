@@ -21,6 +21,13 @@
 - **Live-Status für Claude Code** (Agent 0.22.0, Migration v31): Dashboard und Tab „Sessions“ zeigen, ob Claude arbeitet, auf dich wartet oder bereit ist. Eingerichtet beim nächsten Sync über Hooks in `.claude/settings.local.json` des Workspaces (vorhandene Einträge bleiben, die Datei wird nie eingecheckt). Übertragen werden nur Kennung und Zustand, nie Inhalte. Abschaltbar je Projekt unter „Bearbeiten“.
 
 ### Fixed
+- **Verlässlichere Backups** (Agent 0.26.0, Migration v35):
+  - Übertragungen auf eine andere Maschine brachen nach 5 Minuten ab. Jetzt zählt nur noch Stillstand, nicht die Gesamtdauer.
+  - Ist das Laufwerk oder die Freigabe des Ziels nicht eingebunden, schreibt DevDeck nichts mehr daneben und vergisst auch die vorhandenen Backups nicht, sondern meldet „Zielordner nicht wiedererkannt“.
+  - War der Server beim Fertigwerden eines Backups kurz weg, ging das Ergebnis verloren. Der Agent hebt es jetzt auf und meldet es nach, auch nach einem Neustart.
+  - Fehlgeschlagene geplante Backups werden nach 15 Minuten, einer und drei weiteren Stunden wiederholt.
+  - Eine ausgeschaltete Maschine zählt nicht mehr als Fehlschlag: Der Job wartet und wird nachgeholt, Alarm gibt es erst nach einem Tag. Die alten Einträge dazu sind entfernt.
+  - Das automatische Update wartet laufende Backups ab und läuft standardmäßig um 05:00 statt 03:00 Uhr (eine schon gespeicherte Uhrzeit bleibt). Vor „Server aktualisieren“ warnt DevDeck, wenn gerade etwas läuft.
 - Backup- und Replik-Ordner in geschützten Windows-Ordnern (z. B. `C:\Windows`) werden jetzt schon beim Einrichten abgelehnt.
 - Lehnt ein Agent ein Backup ab, steht der Grund sofort am Lauf statt erst nach einer halben Stunde.
 - **Windows-PC „offline“, obwohl er läuft** (Agent 0.24.2): Beendete etwas den Agent (z. B. ein automatisches Node.js-Update), blieb er bis zur nächsten Anmeldung aus. Bei eingeschaltetem Autostart prüft jetzt eine geplante Aufgabe alle 5 Minuten und startet ihn neu, ohne Administratorrechte. Die Maschinenseite erklärt außerdem, was „offline“ bedeutet.

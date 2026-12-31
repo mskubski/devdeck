@@ -72,11 +72,11 @@ export function sweepTransfers(ctx: AppContext): void {
 function enqueueStep(ctx: AppContext, job: JobRow, row: Pick<TransferRow, 'run_id' | 'phase' | 'bundle' | 'cursor'>, requestedBy: string | null, trigger = 'manual'): void {
   const send = row.phase === 'send';
   const payload = {
-    job_id: job.id, run_id: row.run_id, mode: job.mode, trigger,
+    job_id: job.id, run_id: row.run_id, mode: job.mode, trigger, cursor: row.cursor,
     retention: JSON.parse(job.retention_json) as unknown,
     ...(send
-      ? { transfer: true, sources: JSON.parse(job.sources_json) as unknown, cursor: row.cursor }
-      : { step: row.phase, target_dir: job.target_dir, bundle: row.bundle }),
+      ? { transfer: true, sources: JSON.parse(job.sources_json) as unknown }
+      : { step: row.phase, target_dir: job.target_dir, target_known: job.target_used === 1, bundle: row.bundle }),
   };
   enqueueCommand(ctx.db, {
     machineId: send ? job.machine_id : targetMachineId(job),
@@ -145,6 +145,8 @@ const texts = (v: unknown): string[] => (Array.isArray(v) ? v.slice(0, MAX_SYNC_
 export async function completeStep(ctx: AppContext, { row, job }: TransferAccess, body: unknown): Promise<void> {
   const b = (body ?? {}) as Record<string, unknown>;
   const { phase } = row;
+  // Agents wiederholen den Abschluss, wenn die Antwort ausblieb: Gehört er zu einem schon erledigten Schritt, darf er nichts mehr bewirken
+  if (b.step !== undefined && (b.step !== phase || (b.cursor ?? null) !== row.cursor)) throw new AppError('CONFLICT', 'Dieser Schritt ist schon abgeschlossen');
   if (phase === 'store' && job.mode !== 'sync') throw new AppError('CONFLICT', 'Das Ergebnis dieses Schritts wird als Lauf gemeldet');
 
   const box = phase === 'index' ? 'index' : 'data';

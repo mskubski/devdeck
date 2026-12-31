@@ -123,7 +123,7 @@ Code only travels via GitHub; DevDeck never transfers source code itself.
 2. **After every code change, GitHub is updated** (rule in [`CLAUDE.md`](CLAUDE.md), done by Claude Code): build + test, feature branch, push, pull request with auto-merge (GitHub merges as soon as CI is green).
 3. In the web UI open **System → Update server**: it creates a backup, fast-forwards to `main`, runs `npm ci` + build and restarts the server (systemd). On any failure the previous version stays active.
 4. By default the same click also tells all online agents (≥ 0.2.0) to update themselves; older agents need a one-time manual update. Sync workspaces afterwards (**Sync** / `devdeck sync`).
-5. Optional, off by default: **System → Automatic update** updates server and agents once a night (default 03:00 server time) when `main` is newer – only with a clean checkout, after a backup, at most once a day.
+5. Optional, off by default: **System → Automatic update** updates server and agents once a night (default 05:00 server time) when `main` is newer – only with a clean checkout, after a backup, at most once a day, and never while a backup is running (it waits up to three hours).
 
 The very first time, update the server by hand so it has the button:
 `git checkout main && git pull --ff-only && npm ci && npm run build && systemctl --user restart devdeck-server devdeck-agent`.
@@ -240,7 +240,9 @@ Each project has a **Backups** tab (maintainers set up, owners restore). A backu
   SQLite files and data folders (`uploads`, `media`, `data`, …) of the project's workspaces. Folders holding credentials are never suggested; `.env`, `node_modules` and `.git` are never archived.
 - **Runs on the agent** (`backup.run`, agent ≥ 0.16.0): credentials are fetched from the vault per run (with the machine owner's rights) and never stored. Bundles are written atomically (`.partial` → rename) as `<YYYY-MM-DD_HHMMSS>/` with a manifest and SHA-256 checksums.
 - **Existing backups are recognised**: the folder is scanned and bundles of the earlier PeeFinder script (same folder naming + `backup_manifest.json`) are adopted; new Supabase backups use the same layout (`database/`, `schema/`, `storage/`).
-- **Backup log** tab: every run and restore with its error message, plus scheduled runs that could not start (machine offline, agent too old) and failed agent commands; filter "errors only".
+- **Backup log** tab: every run and restore with its error message, plus scheduled runs that are still waiting (machine offline, agent too old) and failed agent commands; filter "errors only".
+- **Built to survive interruptions** (agent ≥ 0.26.0): a job waits while its machine is off and only becomes overdue after a day; failed scheduled runs are retried after 15, 60 and 180 minutes. A used target is recognised by a marker file (`.devdeck-backup.json`) or its bundles – if both are gone
+  (drive not mounted), the run aborts instead of writing to the system disk. Final results are kept on the machine until the server has them, and uploads are only aborted after five minutes without progress.
 - **Retention** only deletes real bundles (timestamp name + manifest) after a successful run – never other files. A failed run leaves no partial bundle behind.
 - **Restore** is deliberately hard: project owner/admin only, browser session only (no CLI token), a second dialog and the literal text **„Restore starten“**; the agent re-verifies checksums, re-checks the confirmation, creates a safety backup first
   (abort if that fails), moves files/SQLite aside to `_pre-restore-…` and upserts Supabase rows (nothing is deleted). Restore is never exercised by tests.

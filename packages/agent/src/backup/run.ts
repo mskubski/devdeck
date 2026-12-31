@@ -22,6 +22,8 @@ import { dirBytes, safeJoin } from './fsutil.js';
 import { backupDirectory, backupPath, backupPostgres, backupSqlite } from './local.js';
 import { agentDir, assertHasContent, exclusionsFor, resolveSourcePath, type PathExclusions } from './paths.js';
 import { syncLocal } from './sync.js';
+import { deliver } from './outbox.js';
+import { checkTargetDir, markBackupTarget, openBackupTarget } from './target.js';
 import { trackJob } from '../jobs.js';
 import { backupSupabase, legacyManifestFields, type SupabaseBackupResult } from './supabase.js';
 import { move } from '../move.js';
@@ -65,8 +67,10 @@ export class Reporter {
     if (Date.now() - this.lastSent > 5_000) void this.send({ status: 'running', progress: text });
   }
 
+  /** Fortschritt darf verloren gehen; ein Endergebnis wird so lange wiederholt, bis der Server es hat. */
   async send(extra: Partial<BackupReport>): Promise<void> {
     this.lastSent = Date.now();
+    if (extra.status === 'success' || extra.status === 'failed') return deliver(this.client, { ...this.base, ...extra });
     try {
       const res = await this.client.request('POST', '/api/agent/backups/report', { body: { ...this.base, ...extra }, timeoutMs: 30_000 });
       if (res.status >= 400) log.warn(`Backup-Meldung abgelehnt (${res.status}): ${res.error?.message ?? ''}`);
@@ -101,14 +105,6 @@ export function needSecret(secrets: Record<string, string>, environment: string,
   return value;
 }
 
-/** Ziel muss ein absoluter, nicht-trivialer Pfad sein (nie das Wurzelverzeichnis). */
-export function checkTargetDir(targetDir: string): string {
-  if (!path.isAbsolute(targetDir)) throw new AppError('VALIDATION', 'Der Backup-Ordner muss ein absoluter Pfad sein');
-  const resolved = path.resolve(targetDir);
-  if (path.dirname(resolved) === resolved) throw new AppError('VALIDATION', 'Das Wurzelverzeichnis ist als Backup-Ordner nicht zulässig');
-  return resolved;
-}
-
 export interface RunOptions {
   client: ServerClient;
   config: AgentConfig;
@@ -121,6 +117,10 @@ export interface RunOptions {
   mode?: BackupMode;
   /** false: Aufbewahrung nicht anwenden (z. B. Sicherheits-Backup vor einem Restore) */
   applyRetention?: boolean;
+  /** Laut Server liegen im Ziel schon Backups: nie einen neuen Ordner anlegen */
+  targetKnown?: boolean;
+  /** Ziel ist nur der Zwischenspeicher des Agents */
+  spool?: boolean;
 }
 
 export interface RunOutcome {
@@ -153,8 +153,7 @@ export function applyRetentionTo(targetDir: string, retention: BackupRetention, 
 /** Ein Backup erstellen: alle aktiven Quellen in einen Ordner, Manifest mit Prüfsummen, atomar umbenennen, Aufbewahrung anwenden. */
 export async function createBackup(options: RunOptions, reporter: Reporter): Promise<RunOutcome> {
   const { client, config, jobId, sources, trigger } = options;
-  const targetDir = checkTargetDir(options.targetDir);
-  fs.mkdirSync(targetDir, { recursive: true, mode: 0o700 });
+  const targetDir = options.spool ? checkTargetDir(options.targetDir) : openBackupTarget(options.targetDir, options.targetKnown === true);
   removeStalePartials(targetDir);
 
   const enabled = sources.filter((s) => s.enabled);
@@ -242,6 +241,7 @@ export async function createBackup(options: RunOptions, reporter: Reporter): Pro
     throw err;
   }
 
+  if (!options.spool) markBackupTarget(targetDir, jobId);
   const deleted = options.applyRetention === false ? [] : applyRetentionTo(targetDir, options.retention);
   const bundle = scanBundles(targetDir).find((b) => b.name === name);
   if (!bundle) throw new AppError('INTERNAL', 'Das Backup wurde geschrieben, ist aber nicht lesbar');
@@ -255,7 +255,7 @@ export async function runBackupJob(options: RunOptions): Promise<void> {
   try {
     await reporter.send({ status: 'running', progress: 'Start …' });
     if (options.mode === 'sync') {
-      const sync = await syncLocal({ sources: options.sources, targetDir: options.targetDir, jobId: options.jobId, progress: (t) => reporter.progress(t) });
+      const sync = await syncLocal({ sources: options.sources, targetDir: options.targetDir, jobId: options.jobId, targetKnown: options.targetKnown === true, progress: (t) => reporter.progress(t) });
       reporter.stop();
       await reporter.send({ status: 'success', sync });
       log.info(`Sync abgeschlossen: ${sync.copied} von ${sync.files} Dateien kopiert, ${sync.problem_count} Probleme`);

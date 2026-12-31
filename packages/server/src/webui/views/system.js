@@ -70,7 +70,7 @@ export async function renderSystem(el, refresh = false) {
       <h2>Automatisches Update</h2>
       <p class="muted text-sm">Optional: Der Server aktualisiert sich (inkl. Agents) einmal pro Nacht zur gewählten Stunde selbstständig,
         wenn <span class="mono">${esc(v.target_branch)}</span> neuer ist. Standardmäßig aus – du behältst die Kontrolle, solange du es nicht einschaltest.
-        Vorher wird immer ein Backup erstellt; bei lokalen Änderungen im Server-Ordner wird übersprungen.</p>
+        Läuft dann noch ein Backup, wird bis zu drei Stunden gewartet. Vorher wird immer ein Backup erstellt; bei lokalen Änderungen im Server-Ordner wird übersprungen.</p>
       <div class="row" style="gap:var(--space-4);align-items:center">
         <label class="toggle"><input type="checkbox" role="switch" id="chk-auto" ${settings.auto_update_enabled ? 'checked' : ''}><span class="track"></span>aktiv</label>
         <label class="row text-sm" style="gap:var(--space-2)">um
@@ -93,12 +93,13 @@ export async function renderSystem(el, refresh = false) {
 
   $('#btn-check', el).addEventListener('click', () => renderSystem(el, true));
   $('#btn-update', el).addEventListener('click', async () => {
+    const running = (await get('/api/system/settings').catch(() => null))?.running_work ?? [];
     const ok = await confirmModal({
       title: 'Server aktualisieren',
-      message: upToDate
+      message: (running.length ? `Gerade läuft: ${running.join(', ')}. Der Neustart bricht Übertragungen zwischen Maschinen ab – besser erst danach aktualisieren. ` : '') + (upToDate
         ? 'Der Server ist laut letztem Stand aktuell. Trotzdem prüfen und ggf. aktualisieren?'
-        : 'Backup erstellen, neuesten Code von GitHub holen, bauen und den Server neu starten (danach ggf. die Agents). Die Oberfläche ist dabei kurz nicht erreichbar.',
-      confirmLabel: 'Aktualisieren',
+        : 'Backup erstellen, neuesten Code von GitHub holen, bauen und den Server neu starten (danach ggf. die Agents). Die Oberfläche ist dabei kurz nicht erreichbar.'),
+      confirmLabel: running.length ? 'Trotzdem aktualisieren' : 'Aktualisieren',
       danger: false,
     });
     if (!ok) return;
