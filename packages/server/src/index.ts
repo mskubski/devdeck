@@ -20,7 +20,7 @@ import { runRetention } from './services/retention.js';
 import { runSecretDeliveryTick } from './services/workspaceSecrets.js';
 import { requestWorkspaceStatus, sweepExpiredCommands, sweepOfflineAgents } from './services/provisioning.js';
 import type { UserRecord } from './auth/middleware.js';
-import { runAutoUpdateTick } from './services/autoUpdate.js';
+import { runAutoUpdateTick, runCatchUpTick } from './services/autoUpdate.js';
 import { watchUpdateConfirmation } from './services/updateConfirm.js';
 import { runScheduledBackup } from './services/backups.js';
 import { runBackupScheduleTick } from './services/projectBackups.js';
@@ -248,6 +248,11 @@ export async function startServer(
     runAutoUpdateTick(ctx).catch((err) => console.error('[DevDeck] Auto-Update fehlgeschlagen:', err));
   }, 600_000);
   updateTimer.unref();
+  // Liegt schon neuerer Code auf der Platte (der Agent hat im selben Ordner aktualisiert)? Dann den Server nachziehen
+  const catchUpTimer = setInterval(() => {
+    runCatchUpTick(ctx).catch((err) => console.error('[DevDeck] Neustart auf den neuen Stand fehlgeschlagen:', err));
+  }, 60_000);
+  catchUpTimer.unref();
   setTimeout(() => {
     try {
       runScheduledBackup(ctx);
@@ -278,6 +283,7 @@ export async function startServer(
       clearInterval(monitorTimer);
       clearInterval(alertTimer);
       clearInterval(updateTimer);
+      clearInterval(catchUpTimer);
       clearInterval(projectBackupTimer);
       await new Promise<void>((resolve) => {
         server.close(() => resolve());

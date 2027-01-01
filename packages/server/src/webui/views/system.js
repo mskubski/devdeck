@@ -33,12 +33,13 @@ export async function renderSystem(el, refresh = false) {
     get('/api/system/settings'),
   ]);
   const last = settings.last_update;
-  const upToDate = v.behind === 0 && !v.on_other_branch;
+  const upToDate = v.behind === 0 && !v.on_other_branch && !v.process_outdated;
   let status;
   if (v.fetch_error) status = badge('GitHub nicht erreichbar', 'bad');
   else if (v.dirty) status = badge('lokale Änderungen im Server-Ordner', 'bad');
   else if (v.on_other_branch) status = badge(`auf Branch ${v.branch} – Update wechselt auf ${v.target_branch}`, 'warn');
   else if (v.behind > 0) status = badge(`${v.behind} Update${v.behind === 1 ? '' : 's'} verfügbar`, 'warn');
+  else if (v.process_outdated) status = badge('Neustart nötig', 'warn');
   else if (v.behind === 0) status = badge('aktuell', 'ok');
   else status = badge('unbekannt', '');
 
@@ -51,9 +52,10 @@ export async function renderSystem(el, refresh = false) {
     </div>
     <div class="card">
       <div class="stack text-sm">
-        <div><span class="muted">Laufender Stand</span><br><span class="mono">${esc(v.commit)}</span> · ${esc(v.subject)}</div>
+        <div><span class="muted">${v.process_outdated ? 'Bereitliegender Stand' : 'Laufender Stand'}</span><br><span class="mono">${esc(v.commit)}</span> · ${esc(v.subject)}</div>
         <div><span class="muted">Branch</span><br><span class="mono">${esc(v.branch)}</span> (Ziel: <span class="mono">${esc(v.target_branch)}</span>)</div>
         <div>${status}</div>
+        ${v.process_outdated ? '<div>Der neue Code liegt schon bereit, der Server läuft aber noch mit dem vorherigen Stand. „Server aktualisieren“ baut ihn, probiert ihn aus und startet neu.</div>' : ''}
         ${last ? `<div><span class="muted">Letztes Update</span><br>${fmtDate(last.at)} · ${esc(last.by)} · ${badge(last.result === 'success' ? 'erfolgreich' : 'fehlgeschlagen', last.result === 'success' ? 'ok' : 'bad')} <span class="muted">${esc(last.detail)}</span>${settings.update_unconfirmed ? ` ${badge('wird noch bestätigt', 'warn')}` : ''}</div>` : ''}
         ${v.can_restart ? '' : '<div class="muted">Kein systemd erkannt: Nach dem Update muss der Server manuell neu gestartet werden.</div>'}
       </div>

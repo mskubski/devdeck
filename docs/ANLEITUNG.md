@@ -353,6 +353,8 @@ Beispiel: Entwicklung auf dem Windows-PC `mauriceZ`, DevDeck läuft produktiv au
    Server-Ordner, mit vorherigem Backup, höchstens einmal pro Tag und nicht, während ein Backup oder ein Agent-Auftrag läuft
    (dann wird bis zu drei Stunden gewartet). Beim Klick auf „Server aktualisieren“ warnt DevDeck, wenn gerade etwas läuft.
    Standardmäßig **aus**; das Ergebnis steht auf der System-Seite unter „Letztes Update“.
+   Unabhängig davon: Hat der Agent auf dem Server-Rechner den gemeinsamen Ordner schon aktualisiert, startet der Server nach wenigen Minuten
+   von selbst auf diesem Stand neu (mit Backup und Probestart). Bis dahin zeigt die System-Seite „Neustart nötig“.
 
 Einmalig nötig: Der Server muss den Update-Knopf selbst erst haben. Auf dem Server-Rechner dafür einmal von Hand
 `git checkout main && git pull --ff-only && npm ci && npm run build && systemctl --user restart devdeck-server devdeck-agent`

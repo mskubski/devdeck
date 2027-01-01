@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { startTestServer, TEST_ADMIN, type TestServer } from './helpers.js';
-import { runAutoUpdateTick } from '../src/services/autoUpdate.js';
+import { runAutoUpdateTick, runCatchUpTick } from '../src/services/autoUpdate.js';
 import { MAX_START_ATTEMPTS, pendingFile, readJson, reportFile, runBootGuard, writeJson, type PendingUpdate } from '../src/bootGuard.js';
 import { confirmUpdate, takeGuardReport } from '../src/services/updateConfirm.js';
 
@@ -120,6 +120,26 @@ describe('System-Update per Knopfdruck', () => {
     expect(done.steps.map((x: any) => x.name)).toContain('Bauen');
     expect(fs.readFileSync(path.join(prod, 'built.txt'), 'utf8')).toBe('v2');
     expect(restarts).toBe(1);
+  });
+
+  it('zeigt veralteten Prozess: startet von selbst neu, wenn der Agent im selben Ordner schon aktualisiert hat', async () => {
+    const at = (min: number): Date => new Date(Date.now() + min * 60_000);
+    srv.ctx.runningCommit = git(prod, 'rev-parse', 'HEAD');
+    expect(await runCatchUpTick(srv.ctx)).toBe('current');
+    publish(2);
+    git(prod, 'pull', '--ff-only');
+    expect((await srv.request('GET', '/api/system/version', { cookie })).body.data).toMatchObject({ behind: 0, process_outdated: true });
+    expect(await runCatchUpTick(srv.ctx, at(0))).toBe('waiting');
+
+    // Im Ordner wird entwickelt: nichts anfassen
+    git(prod, 'commit', '--allow-empty', '-m', 'lokal');
+    expect(await runCatchUpTick(srv.ctx, at(5))).toBe('not_possible');
+    git(prod, 'reset', '--hard', 'HEAD~1');
+
+    expect(await runCatchUpTick(srv.ctx, at(5))).toBe('started');
+    expect((await waitDone()).state).toBe('success');
+    expect(restarts).toBe(1);
+    expect(await runCatchUpTick(srv.ctx, at(10))).toBe('already_tried'); // je Stand nur ein Versuch
   });
 
   it('meldet "bereits aktuell" ohne Neustart', async () => {

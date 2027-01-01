@@ -61,15 +61,20 @@ export interface VersionInfo {
   dirty: boolean;
   /** Commits auf dem Remote-Zielbranch, die noch fehlen (nur nach fetch). */
   behind: number | null;
+  /** Eigene Commits, die es auf dem Remote-Zielbranch nicht gibt */
+  ahead: number | null;
   on_other_branch: boolean;
   fetch_error: string | null;
   can_restart: boolean;
+  /** Der laufende Prozess ist älter als der Code auf der Platte (z. B. hat der Agent im selben Ordner aktualisiert) */
+  process_outdated: boolean;
 }
 
 export async function getVersionInfo(ctx: AppContext, fetchRemote: boolean): Promise<VersionInfo> {
   const root = ctx.config.repoRoot;
   const target = ctx.config.updateBranch;
   const head = await git(root, ['rev-parse', '--short', 'HEAD']);
+  const fullHead = (await git(root, ['rev-parse', 'HEAD'])).stdout.trim();
   if (head.code !== 0) throw new AppError('GIT_UNREACHABLE', 'Server läuft nicht aus einem Git-Checkout – Update nicht möglich');
   const subject = (await git(root, ['log', '-1', '--format=%s'])).stdout.trim();
   const branch = (await git(root, ['rev-parse', '--abbrev-ref', 'HEAD'])).stdout.trim();
@@ -81,6 +86,7 @@ export async function getVersionInfo(ctx: AppContext, fetchRemote: boolean): Pro
   }
   const remote = await git(root, ['rev-parse', `origin/${target}`]);
   const behind = await git(root, ['rev-list', '--count', `HEAD..origin/${target}`]);
+  const ahead = await git(root, ['rev-list', '--count', `origin/${target}..HEAD`]);
   return {
     commit: head.stdout.trim(),
     subject,
@@ -89,9 +95,11 @@ export async function getVersionInfo(ctx: AppContext, fetchRemote: boolean): Pro
     target_commit: remote.code === 0 ? remote.stdout.trim() : null,
     dirty,
     behind: behind.code === 0 ? Number(behind.stdout.trim()) : null,
+    ahead: ahead.code === 0 ? Number(ahead.stdout.trim()) : null,
     on_other_branch: branch !== target,
     fetch_error: fetchError,
     can_restart: Boolean(ctx.restart) || Boolean(process.env.INVOCATION_ID),
+    process_outdated: Boolean(ctx.runningCommit) && ctx.runningCommit !== fullHead,
   };
 }
 

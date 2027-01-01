@@ -72,3 +72,33 @@ export async function runAutoUpdateTick(ctx: AppContext, now: Date = new Date())
   startSelfUpdate(ctx, { id: null, label: 'auto-update', type: 'system' }, { agents: true });
   return 'started';
 }
+
+/** So lange muss der neuere Stand unverändert auf der Platte liegen (jemand könnte ihn gerade noch von Hand bauen). */
+const SETTLE_MS = 2 * 60_000;
+let outdatedSince: { commit: string; at: number } | null = null;
+
+export type CatchUpOutcome = 'current' | 'not_possible' | 'waiting' | 'busy' | 'already_tried' | 'started';
+
+/**
+ * Auf dem Server-Rechner teilen sich Agent und Server einen Ordner: Aktualisiert sich der Agent, liefert der Server sofort die neue
+ * Oberfläche aus, läuft aber mit altem Code weiter. Dann den normalen Update-Weg gehen (Backup, Build, Probestart, Neustart).
+ * Nur für den veröffentlichten Stand von `main` – nie, wenn im Ordner entwickelt wird – und je Stand nur ein Versuch.
+ */
+export async function runCatchUpTick(ctx: AppContext, now: Date = new Date()): Promise<CatchUpOutcome> {
+  if (!ctx.runningCommit) return 'current';
+  if (getUpdateState().state === 'running') return 'busy';
+  const info = await getVersionInfo(ctx, false);
+  if (!info.process_outdated) {
+    outdatedSince = null;
+    return 'current';
+  }
+  if (!info.can_restart || info.dirty || info.on_other_branch || info.behind !== 0 || !info.target_commit || info.ahead !== 0) return 'not_possible';
+  const commit = info.target_commit;
+  if (getSetting(ctx.db, 'update_broken_commit') === commit || getSetting(ctx.db, 'catch_up_commit') === commit) return 'already_tried';
+  if (runningWork(ctx).length > 0) return 'busy';
+  if (outdatedSince?.commit !== commit) outdatedSince = { commit, at: now.getTime() };
+  if (now.getTime() - outdatedSince.at < SETTLE_MS) return 'waiting';
+  setSetting(ctx.db, 'catch_up_commit', commit);
+  startSelfUpdate(ctx, { id: null, label: 'auto-update', type: 'system' }, { agents: false });
+  return 'started';
+}
