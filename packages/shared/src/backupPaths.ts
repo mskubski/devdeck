@@ -5,6 +5,12 @@ const SYSTEM_POSIX = ['/etc', '/bin', '/sbin', '/boot', '/dev', '/proc', '/sys',
 /** Ordner direkt unter einem Laufwerk */
 const SYSTEM_WIN = new Set(['windows', 'program files', 'program files (x86)', 'programdata', '$recycle.bin', 'system volume information']);
 
+/** Programmordner: als Ziel gesperrt, als Quelle erlaubt – manche Programme legen ihre Daten dort ab. */
+const PROGRAM_WIN = new Set(['program files', 'program files (x86)', 'programdata']);
+/** Auch mit Freigabe nie eine Quelle: keine echten Dateien bzw. Verwaltung des Dateisystems */
+const NEVER_POSIX = ['/dev', '/proc', '/sys', '/run'];
+const NEVER_WIN = new Set(['$recycle.bin', 'system volume information']);
+
 /** Schlüsselordner: werden nie gesichert und nie als Ziel benutzt, auch nicht mit „wirklich alles sichern“. */
 export const KEY_DIRS = ['.ssh', '.gnupg', '.aws'] as const;
 
@@ -35,15 +41,47 @@ export function isLockedPath(platform: string, dir: string): boolean {
   return SYSTEM_WIN.has(parts[0] ?? '') || resolved.toLowerCase().includes('\\start menu\\programs\\startup');
 }
 
-/** Warum ein Pfad in einem „Nur Backup“-Projekt nicht gesichert werden darf; null = erlaubt. */
-export function backupSourceProblem(platform: string, raw: string): string | null {
+const hasKeyDir = (platform: string, resolved: string): boolean =>
+  segments(platform, resolved).some((s) => (KEY_DIRS as readonly string[]).includes(s.toLowerCase()));
+
+/** Systemordner, der als Quelle eine Freigabe braucht? */
+function needsRelease(platform: string, resolved: string): boolean {
+  if (!isLockedPath(platform, resolved)) return false;
+  return platform !== 'win32' || /^\\\\[?.]\\/.test(resolved) || !PROGRAM_WIN.has(segments(platform, resolved)[0] ?? '');
+}
+
+/**
+ * Warum sich ein Ordner nicht für Backups freigeben lässt; null = möglich. Freigaben gelten je Maschine und nur zum Lesen.
+ * Ganze Systemordner, Gerätepfade und Schlüsselordner bleiben immer gesperrt.
+ */
+export function backupReleaseProblem(platform: string, raw: string): string | null {
+  const p = pathsOf(platform);
+  if (raw.includes('\0') || !p.isAbsolute(raw) || (platform === 'win32' && p.parse(raw).root.length < 3)) return `„${raw}“ ist kein vollständiger Pfad`;
+  const resolved = p.resolve(raw);
+  if (hasKeyDir(platform, resolved)) return `„${resolved}“ liegt in einem Schlüsselordner und bleibt immer gesperrt`;
+  if (!needsRelease(platform, resolved)) return p.parse(resolved).root === resolved ? 'Ein ganzes Laufwerk lässt sich nicht freigeben' : `„${resolved}“ ist nicht gesperrt und braucht keine Freigabe`;
+  const parts = segments(platform, resolved);
+  const never = platform === 'win32'
+    ? /^\\\\[?.]\\/.test(resolved) || NEVER_WIN.has(parts[0] ?? '')
+    : NEVER_POSIX.some((d) => isPathWithin(platform, d, resolved));
+  if (never) return `„${resolved}“ bleibt immer gesperrt`;
+  if (platform === 'win32' ? parts.length < 2 : SYSTEM_POSIX.includes(resolved)) return `„${resolved}“ ist ein ganzer Systemordner – bitte einen Unterordner freigeben`;
+  return null;
+}
+
+/** Warum ein Pfad in einem „Nur Backup“-Projekt nicht gesichert werden darf; null = erlaubt. `released`: freigegebene Ordner der Maschine. */
+export function backupSourceProblem(platform: string, raw: string, released: string[] = []): string | null {
   const p = pathsOf(platform);
   if (raw.includes('\0') || !p.isAbsolute(raw) || (platform === 'win32' && p.parse(raw).root.length < 3)) {
     return `„${raw}“ ist kein vollständiger Pfad (z. B. ${platform === 'win32' ? 'D:\\Daten' : '/home/name/Daten'})`;
   }
   const resolved = p.resolve(raw);
   if (p.parse(resolved).root === resolved) return 'Ein ganzes Laufwerk lässt sich nicht sichern – bitte einzelne Ordner angeben';
-  if (isLockedPath(platform, resolved)) return `„${resolved}“ liegt in einem gesperrten System- oder Schlüsselordner`;
+  if (hasKeyDir(platform, resolved)) return `„${resolved}“ liegt in einem Schlüsselordner und bleibt immer gesperrt`;
+  // Auch eine Freigabe wird hier geprüft, damit eine unzulässige nie wirkt
+  if (needsRelease(platform, resolved) && !released.some((d) => backupReleaseProblem(platform, d) === null && isPathWithin(platform, d, resolved))) {
+    return `„${resolved}“ liegt in einem gesperrten Systemordner – freigeben unter Maschinen → Name der Maschine → „Freigaben für Backups“`;
+  }
   if (platform !== 'win32' && SYSTEM_POSIX.some((d) => isPathWithin(platform, resolved, d))) {
     return `„${resolved}“ enthält gesperrte Systemordner – bitte einen Unterordner angeben`;
   }

@@ -12,6 +12,7 @@ import { collectFacts } from '../facts.js';
 import { scanBundles, verifyBundleDir } from '../backup/bundle.js';
 import { safeJoin } from '../backup/fsutil.js';
 import { claimJob, releaseJob, Reporter, runBackupJob } from '../backup/run.js';
+import { withReleasedPaths } from '../backup/paths.js';
 import { assertKnownTarget, checkTargetDir } from '../backup/target.js';
 import { runRestoreJob } from '../backup/restore.js';
 import { receiveStep, sendStep, type TransferPayload } from '../backup/transfer.js';
@@ -153,7 +154,7 @@ registerAction('backup.run', async (ctx) => {
   const jobId = str(ctx.payload.job_id, 'job_id');
   const runId = str(ctx.payload.run_id, 'run_id');
   const targetDir = ctx.payload.transfer === true ? '' : str(ctx.payload.target_dir, 'target_dir');
-  const sources = normalizeBackupSources(ctx.payload.sources);
+  const sources = withReleasedPaths(normalizeBackupSources(ctx.payload.sources), ctx.payload.released_paths);
   const retention = normalizeBackupRetention(ctx.payload.retention);
   const mode = ctx.payload.mode === 'sync' ? 'sync' : 'versions';
   claimJob(jobId);

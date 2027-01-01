@@ -56,6 +56,35 @@ describe('Nur-Backup-Projekte', () => {
     expect(JSON.stringify(list.body)).not.toContain('Dokumente');
   });
 
+  it('Programmordner und freigegebene Systemordner: Freigabe je Maschine, Agent ab 0.27.0', async () => {
+    const release = (paths: unknown, who = cookie, id = a.machineId) => srv.request('PUT', `/api/machines/${id}/backup-releases`, { cookie: who, body: { paths } });
+    online(a.machineId, '0.26.0', 'win32');
+    const quisy = 'C:\\Program Files (x86)\\AVANDATA\\QUISY70';
+    const win = (p: string, name: string) => createJob({ name, target_dir: `D:\\Backups\\${name}`, sources: [src(p)] });
+    const old = await win(quisy, 'quisy');
+    expect(old.status).toBe(400);
+    expect(old.body.error.message).toMatch(/0\.26\.0/);
+    online(a.machineId, '0.27.0', 'win32');
+    const job = await win(quisy, 'quisy');
+    expect(job.status).toBe(201);
+
+    const etc = 'C:\\Windows\\System32\\drivers\\etc';
+    expect((await win(etc, 'hosts')).body.error.message).toMatch(/Freigaben für Backups/);
+    for (const bad of [['C:\\Windows'], ['C:\\Users\\a\\.ssh'], 'x', [5]]) expect((await release(bad)).status).toBe(400);
+    expect((await release([etc, ` ${etc.toUpperCase()}\\ `, ''])).body.data.backup_released_paths).toHaveLength(1);
+    expect((await srv.request('GET', `/api/machines/${a.machineId}`, { cookie })).body.data.backup_released_paths).toHaveLength(1);
+    const hosts = await win(etc, 'hosts');
+    expect(hosts.status).toBe(201);
+    // Freigaben gelten nur für ihre Maschine
+    online(b.machineId, '0.27.0', 'win32');
+    expect((await createJob({ name: 'b', machine_id: b.machineId, target_dir: 'D:\\B', sources: [src(etc)] })).status).toBe(400);
+
+    expect((await srv.request('POST', `/api/projects/${projectId}/backup-jobs/${hosts.body.data.id}/run`, { cookie })).status).toBeLessThan(300);
+    const sent = commands(a.machineId).filter((c) => c.action === 'backup.run').at(-1)!;
+    expect(sent.payload.released_paths).toHaveLength(1);
+    expect(srv.ctx.db.get(`SELECT 1 AS x FROM audit_log WHERE action = 'machine.backup_releases.update'`)).toBeTruthy();
+  });
+
   it('prüft Quellen, Ziel und Modus', async () => {
     for (const p of ['/etc', '/', 'docs', '/home/u/.ssh']) expect((await createJob({ sources: [src(p)] })).status, p).toBe(400);
     expect((await createJob({ target_dir: '/home/u/docs/backup' })).status).toBe(400); // Ziel in der Quelle

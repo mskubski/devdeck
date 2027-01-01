@@ -3,6 +3,7 @@
 ## Unreleased - 2026-10-23
 
 ### Added
+- **Programmordner sichern** (Agent 0.27.0, Migration v36): „Nur Backup“-Projekte sichern jetzt auch Ordner in `C:\Program Files`, `C:\Program Files (x86)` und `C:\ProgramData`. Einzelne Systemordner gibst du auf der Seite der Maschine unter „Freigaben für Backups“ frei (nur zum Lesen). Schlüsselordner und ganze Systemordner bleiben gesperrt.
 - **„Nur Backup“-Projekte** (Agent 0.25.0, Migration v34): Beim Anlegen wählst du „Coding“ oder „Nur Backup“; die Art steht in Projektliste, Dashboard und Projektkopf. „Nur Backup“ sichert jede Datei und jeden Ordner einer eigenen Maschine in einen anderen Ordner oder auf eine andere Maschine, nach Zeitplan oder per „Jetzt sichern“.
 - **Versionen oder Sync:** Versionen behalten die letzten x Stände als Archiv. Sync hält eine Kopie aktuell, überträgt nur Geändertes und löscht im Ziel nie. `.env`, Schlüsseldateien, `.git` und `node_modules` bleiben weg, außer „Wirklich alles sichern“ ist an. System- und Schlüsselordner sowie ganze Laufwerke sind gesperrt.
 - Aufbewahrung nur nach Anzahl (0 Tage) geht jetzt auch bei Backups in Coding-Projekten.

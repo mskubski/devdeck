@@ -57,7 +57,7 @@ export async function collectSources(sources: BackupSource[], problems: Problems
   let links = 0;
   const roots = new Set<string>();
   for (const s of sources.filter((x) => x.enabled)) {
-    const real = resolveSourcePath(s.config.path);
+    const real = resolveSourcePath(s.config);
     const ex = exclusionsFor(s, real);
     assertHasContent(s, real, ex);
     const root = path.basename(real);
@@ -205,7 +205,7 @@ const isFatal = (err: unknown): boolean => ['ENOSPC', 'EROFS', 'EDQUOT'].include
 
 export function assertApart(sources: BackupSource[], target: string): void {
   for (const s of sources.filter((x) => x.enabled)) {
-    const real = resolveSourcePath(s.config.path);
+    const real = resolveSourcePath(s.config);
     if (isPathWithin(process.platform, real, target) || isPathWithin(process.platform, target, real)) {
       throw new AppError('VALIDATION', `Quelle „${s.label}“ und Zielordner liegen ineinander – bitte einen anderen Zielordner wählen`);
     }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { backupSourceProblem, isLockedPath, isPathWithin, isSafeSyncPath, normalizeBackupSources, syncTargetProblem } from '../src/index.js';
+import { backupReleaseProblem, backupSourceProblem, isLockedPath, isPathWithin, isSafeSyncPath, normalizeBackupSources, syncTargetProblem } from '../src/index.js';
 
 describe('Backup-Pfade', () => {
   it('sperrt System- und Schlüsselordner, erlaubt alles andere', () => {
@@ -14,6 +14,33 @@ describe('Backup-Pfade', () => {
     for (const p of ['docs', '/', '/var']) expect(backupSourceProblem('linux', p), p).toBeTruthy();
     expect(backupSourceProblem('win32', 'D:\\Fotos\\2026')).toBeNull();
     expect(backupSourceProblem('linux', '/home/a/notiz.txt')).toBeNull();
+  });
+
+  it('Programmordner sind Quellen, aber keine Ziele; Systemordner brauchen eine Freigabe', () => {
+    const quisy = 'C:\\Program Files (x86)\\AVANDATA\\QUISY70';
+    expect(backupSourceProblem('win32', quisy)).toBeNull();
+    expect(backupSourceProblem('win32', 'C:\\ProgramData\\x')).toBeNull();
+    expect(backupSourceProblem('win32', 'C:\\Program Files\\x\\.ssh')).toMatch(/Schlüsselordner/);
+    expect(syncTargetProblem('win32', quisy)).toBeTruthy();
+    expect(isLockedPath('win32', quisy)).toBe(true);
+
+    const etc = 'C:\\Windows\\System32\\drivers\\etc';
+    expect(backupSourceProblem('win32', etc)).toMatch(/Freigaben für Backups/);
+    expect(backupSourceProblem('win32', `${etc}\\hosts`, ['c:\\windows\\system32\\drivers\\ETC'])).toBeNull();
+    expect(backupSourceProblem('win32', `${etc}2`, [etc])).toBeTruthy();
+    expect(backupSourceProblem('win32', `${etc}\\..\\..\\config`, [etc])).toBeTruthy();
+    expect(backupSourceProblem('linux', '/etc/nginx/x', ['/etc/nginx'])).toBeNull();
+    // unzulässige Freigaben wirken auch dann nicht, wenn sie jemand mitschickt
+    expect(backupSourceProblem('win32', 'C:\\Windows\\x', ['C:\\Windows', 'C:\\'])).toBeTruthy();
+    expect(backupSourceProblem('linux', '/etc/nginx', ['/', '/etc'])).toBeTruthy();
+    expect(backupSourceProblem('linux', '/home/a/.ssh', ['/home/a/.ssh'])).toBeTruthy();
+  });
+
+  it('gibt nur einzelne Systemordner frei', () => {
+    expect(backupReleaseProblem('win32', 'C:\\Windows\\Fonts')).toBeNull();
+    expect(backupReleaseProblem('linux', '/usr/local/etc')).toBeNull();
+    for (const p of ['C:\\Windows', 'C:\\', 'x', 'C:\\Windows\\.ssh', '\\\\?\\C:\\Windows\\x', 'C:\\$Recycle.Bin\\x', 'C:\\Program Files\\x', 'D:\\Daten']) expect(backupReleaseProblem('win32', p), p).toBeTruthy();
+    for (const p of ['/etc', '/', '/var', '/proc/1', '/dev/sda', '/home/a', '/etc/.ssh']) expect(backupReleaseProblem('linux', p), p).toBeTruthy();
   });
 
   it('Sync-Ziel: keine versteckten Ordner und keine Programmdaten', () => {

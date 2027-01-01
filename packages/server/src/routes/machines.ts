@@ -16,6 +16,7 @@ import { generateToken, hashToken } from '../auth/tokens.js';
 import { audit } from '../services/audit.js';
 import { enqueueCommand } from '../services/provisioning.js';
 import { endRemoteSessionsForMachine } from '../services/remoteRelay.js';
+import { normalizeReleasedPaths } from '../services/projectBackups.js';
 import { sanitizeCustomFields } from '../services/inventory.js';
 import { LOG_RETENTION_DAYS } from '../services/machineLogs.js';
 
@@ -322,8 +323,8 @@ export function machineRoutes(ctx: AppContext): Router {
     asyncHandler(async (req, res) => {
       const id = param(req, 'id')!;
       const row = loadAccessible(req.user!.id, req.user!.system_role, id);
-      const extra = db.get<{ inventory_json: string | null; inventory_at: string | null; custom_fields_json: string | null }>(
-        'SELECT inventory_json, inventory_at, custom_fields_json FROM machines WHERE id = ?',
+      const extra = db.get<{ inventory_json: string | null; inventory_at: string | null; custom_fields_json: string | null; backup_released_json: string | null }>(
+        'SELECT inventory_json, inventory_at, custom_fields_json, backup_released_json FROM machines WHERE id = ?',
         id,
       );
       const parse = <T>(v: string | null | undefined): T | null => {
@@ -338,6 +339,7 @@ export function machineRoutes(ctx: AppContext): Router {
         inventory: parse<MachineInventory>(extra?.inventory_json),
         inventory_at: extra?.inventory_at ?? null,
         custom_fields: parse<MachineCustomField[]>(extra?.custom_fields_json) ?? [],
+        backup_released_paths: parse<string[]>(extra?.backup_released_json) ?? [],
       };
       res.json({ data: detail });
     }),
@@ -370,6 +372,35 @@ export function machineRoutes(ctx: AppContext): Router {
         ip: clientIp(req),
       });
       res.json({ data: { custom_fields: fields } });
+    }),
+  );
+
+  // Gesperrte Systemordner als Backup-Quelle freigeben (Liste ersetzen) – Besitzer oder admin
+  router.put(
+    '/:id/backup-releases',
+    asyncHandler(async (req, res) => {
+      const user = req.user!;
+      const id = param(req, 'id')!;
+      const row = db.get<MachineRecord>(`SELECT ${MACHINE_COLUMNS} FROM machines WHERE id = ?`, id);
+      if (!row) throw new AppError('NOT_FOUND', 'Maschine nicht gefunden');
+      if (row.owner_user_id !== user.id && user.system_role !== 'admin') {
+        throw new AppError('FORBIDDEN', 'Nur Besitzer oder admin darf Ordner freigeben');
+      }
+      const paths = normalizeReleasedPaths(row.platform, req.body?.paths);
+      db.run('UPDATE machines SET backup_released_json = ? WHERE id = ?', JSON.stringify(paths), id);
+      audit(db, {
+        actor_type: 'user',
+        actor_id: user.id,
+        actor_label: user.email,
+        action: 'machine.backup_releases.update',
+        machine_id: id,
+        target_type: 'machine',
+        target_id: id,
+        result: 'success',
+        detail: { paths },
+        ip: clientIp(req),
+      });
+      res.json({ data: { backup_released_paths: paths } });
     }),
   );
 
