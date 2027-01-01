@@ -39,8 +39,12 @@ describe('Backup-Pfade', () => {
   it('gibt nur einzelne Systemordner frei', () => {
     expect(backupReleaseProblem('win32', 'C:\\Windows\\Fonts')).toBeNull();
     expect(backupReleaseProblem('linux', '/usr/local/etc')).toBeNull();
-    for (const p of ['C:\\Windows', 'C:\\', 'x', 'C:\\Windows\\.ssh', '\\\\?\\C:\\Windows\\x', 'C:\\$Recycle.Bin\\x', 'C:\\Program Files\\x', 'D:\\Daten']) expect(backupReleaseProblem('win32', p), p).toBeTruthy();
-    for (const p of ['/etc', '/', '/var', '/proc/1', '/dev/sda', '/home/a', '/etc/.ssh']) expect(backupReleaseProblem('linux', p), p).toBeTruthy();
+    // ohnehin erlaubt: kein Fehler, aber auch keine Wirkung auf gesperrte Ordner
+    for (const p of ['C:\\Program Files (x86)\\AVANDATA\\QUISY70', 'D:\\Daten']) expect(backupReleaseProblem('win32', p), p).toBeNull();
+    expect(backupReleaseProblem('linux', '/home/a')).toBeNull();
+    expect(backupSourceProblem('linux', '/var/lib/x', ['/var'])).toBeTruthy();
+    for (const p of ['C:\\Windows', 'C:\\', 'x', 'C:\\Windows\\.ssh', '\\\\?\\C:\\Windows\\x', 'C:\\$Recycle.Bin\\x']) expect(backupReleaseProblem('win32', p), p).toBeTruthy();
+    for (const p of ['/etc', '/', '/var', '/proc/1', '/dev/sda', '/etc/.ssh']) expect(backupReleaseProblem('linux', p), p).toBeTruthy();
   });
 
   it('Sync-Ziel: keine versteckten Ordner und keine Programmdaten', () => {

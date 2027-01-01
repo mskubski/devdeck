@@ -59,7 +59,11 @@ export function backupReleaseProblem(platform: string, raw: string): string | nu
   if (raw.includes('\0') || !p.isAbsolute(raw) || (platform === 'win32' && p.parse(raw).root.length < 3)) return `„${raw}“ ist kein vollständiger Pfad`;
   const resolved = p.resolve(raw);
   if (hasKeyDir(platform, resolved)) return `„${resolved}“ liegt in einem Schlüsselordner und bleibt immer gesperrt`;
-  if (!needsRelease(platform, resolved)) return p.parse(resolved).root === resolved ? 'Ein ganzes Laufwerk lässt sich nicht freigeben' : `„${resolved}“ ist nicht gesperrt und braucht keine Freigabe`;
+  if (p.parse(resolved).root === resolved) return 'Ein ganzes Laufwerk lässt sich nicht freigeben';
+  // Ohnehin erlaubte Ordner (z. B. Programmordner) dürfen in der Liste stehen, sie bewirken dort nichts
+  if (!needsRelease(platform, resolved)) {
+    return platform !== 'win32' && SYSTEM_POSIX.some((d) => isPathWithin(platform, resolved, d)) ? `„${resolved}“ enthält gesperrte Systemordner – bitte einen Unterordner freigeben` : null;
+  }
   const parts = segments(platform, resolved);
   const never = platform === 'win32'
     ? /^\\\\[?.]\\/.test(resolved) || NEVER_WIN.has(parts[0] ?? '')
@@ -79,7 +83,7 @@ export function backupSourceProblem(platform: string, raw: string, released: str
   if (p.parse(resolved).root === resolved) return 'Ein ganzes Laufwerk lässt sich nicht sichern – bitte einzelne Ordner angeben';
   if (hasKeyDir(platform, resolved)) return `„${resolved}“ liegt in einem Schlüsselordner und bleibt immer gesperrt`;
   // Auch eine Freigabe wird hier geprüft, damit eine unzulässige nie wirkt
-  if (needsRelease(platform, resolved) && !released.some((d) => backupReleaseProblem(platform, d) === null && isPathWithin(platform, d, resolved))) {
+  if (needsRelease(platform, resolved) && !released.some((d) => backupReleaseProblem(platform, d) === null && needsRelease(platform, p.resolve(d)) && isPathWithin(platform, d, resolved))) {
     return `„${resolved}“ liegt in einem gesperrten Systemordner – freigeben unter Maschinen → Name der Maschine → „Freigaben für Backups“`;
   }
   if (platform !== 'win32' && SYSTEM_POSIX.some((d) => isPathWithin(platform, resolved, d))) {

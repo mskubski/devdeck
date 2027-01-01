@@ -22,6 +22,8 @@
 - **Live-Status für Claude Code** (Agent 0.22.0, Migration v31): Dashboard und Tab „Sessions“ zeigen, ob Claude arbeitet, auf dich wartet oder bereit ist. Eingerichtet beim nächsten Sync über Hooks in `.claude/settings.local.json` des Workspaces (vorhandene Einträge bleiben, die Datei wird nie eingecheckt). Übertragen werden nur Kennung und Zustand, nie Inhalte. Abschaltbar je Projekt unter „Bearbeiten“.
 
 ### Fixed
+- **„API-Endpunkt nicht gefunden“ nach einem Agent-Update**: Auf dem Server-Rechner teilen sich Agent und Server einen Ordner. Aktualisierte sich dort der Agent, lief der Server mit altem Code weiter, und neue Funktionen schlugen fehl. Der Server erkennt das jetzt und startet nach wenigen Minuten von selbst neu (mit Backup und Probestart). Die Seite „System“ zeigt „Neustart nötig“ statt „aktuell“.
+- „Freigaben für Backups“ nimmt auch Ordner an, die ohnehin erlaubt sind (z. B. Programmordner).
 - **Verlässlichere Backups** (Agent 0.26.0, Migration v35):
   - Übertragungen auf eine andere Maschine brachen nach 5 Minuten ab. Jetzt zählt nur noch Stillstand, nicht die Gesamtdauer.
   - Ist das Laufwerk oder die Freigabe des Ziels nicht eingebunden, schreibt DevDeck nichts mehr daneben und vergisst auch die vorhandenen Backups nicht, sondern meldet „Zielordner nicht wiedererkannt“.

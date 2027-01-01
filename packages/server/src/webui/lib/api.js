@@ -23,7 +23,10 @@ export async function api(path, options = {}) {
   let body = null;
   try { body = await res.json(); } catch { /* leerer Body (z. B. 204) */ }
   if (!res.ok) {
-    const message = body?.error?.message || `HTTP ${res.status}`;
+    // Die Oberfläche kommt frisch von der Platte, der laufende Server kann kurz noch der alte sein
+    const message = body?.error?.message === 'API-Endpunkt nicht gefunden'
+      ? 'Der Server läuft noch mit dem vorherigen Stand. Nach einem Update startet er in wenigen Minuten von selbst neu – sonst unter System → „Server aktualisieren“.'
+      : body?.error?.message || `HTTP ${res.status}`;
     const err = new Error(message);
     err.code = body?.error?.code;
     err.status = res.status;

@@ -71,6 +71,7 @@ describe('Nur-Backup-Projekte', () => {
     const etc = 'C:\\Windows\\System32\\drivers\\etc';
     expect((await win(etc, 'hosts')).body.error.message).toMatch(/Freigaben für Backups/);
     for (const bad of [['C:\\Windows'], ['C:\\Users\\a\\.ssh'], 'x', [5]]) expect((await release(bad)).status).toBe(400);
+    expect((await release([quisy])).body.data.backup_released_paths).toEqual([quisy]);
     expect((await release([etc, ` ${etc.toUpperCase()}\\ `, ''])).body.data.backup_released_paths).toHaveLength(1);
     expect((await srv.request('GET', `/api/machines/${a.machineId}`, { cookie })).body.data.backup_released_paths).toHaveLength(1);
     const hosts = await win(etc, 'hosts');
