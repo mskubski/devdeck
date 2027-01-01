@@ -551,7 +551,8 @@ npm run build</pre>
         <p>Beim Anlegen eines Projekts wählst du <strong>Coding</strong> oder <strong>Nur Backup</strong>; die Art steht in der Projektliste, im Dashboard und oben im Projekt. „Nur Backup“-Projekte haben kein Repository, nur die Tabs
         <em>Backups</em>, <em>Backup-Log</em> und <em>Mitglieder</em>. Alle beteiligten Maschinen brauchen den Agent ab 0.25.0.</p>
         <ul>
-          <li><strong>Was:</strong> jede Datei und jeder Ordner einer <em>eigenen</em> Maschine, ohne Freigabe auf der Maschine. Gesperrt sind ganze Laufwerke, Systemordner, Schlüsselordner (<code>.ssh</code>, <code>.gnupg</code>, <code>.aws</code>) und der Ordner des Agents.</li>
+          <li><strong>Was:</strong> jede Datei und jeder Ordner einer <em>eigenen</em> Maschine, auch Programmordner wie <code>C:\\Program Files (x86)</code> (Agent ab 0.27.0). Gesperrt sind ganze Laufwerke, Systemordner, Schlüsselordner (<code>.ssh</code>, <code>.gnupg</code>, <code>.aws</code>) und der Ordner des Agents.</li>
+          <li><strong>Systemordner freigeben:</strong> <em>Maschinen</em> → Name der Maschine → Karte <em>Freigaben für Backups</em> → „Bearbeiten“, einen Ordner pro Zeile (z. B. <code>C:\\Windows\\System32\\drivers\\etc</code>). Das dürfen Besitzer der Maschine und Admins. Die Freigabe gilt nur zum Lesen; zurück kopierst du solche Dateien von Hand.</li>
           <li><strong>Wirklich alles sichern:</strong> Normalerweise bleiben <code>.env</code>-Dateien, Schlüsseldateien, <code>.git</code> und <code>node_modules</code> weg. Mit dem Schalter kommen sie mit; Geheimnisse liegen dann unverschlüsselt im Ziel.</li>
           <li><strong>Wohin:</strong> ein Ordner auf derselben oder einer anderen Maschine. Bei einer anderen Maschine müssen beide online sein; die Daten laufen über den DevDeck-Server und werden dort danach gelöscht.</li>
           <li><strong>Versionen:</strong> Jeder Lauf ist ein eigenes Archiv, die letzten x bleiben erhalten.</li>

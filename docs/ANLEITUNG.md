@@ -389,9 +389,11 @@ Hinweise:
     geleert hast: „Ziel neu beginnen …“.
   - **Server kurz nicht erreichbar:** Der Agent hebt das Ergebnis auf und meldet es nach. Große Dateien dürfen beliebig lange übertragen werden; abgebrochen wird erst nach 5 Minuten Stillstand.
 - **„Nur Backup“-Projekte** (Agent ab 0.25.0 auf allen beteiligten Maschinen): „Backup einrichten“ öffnen und festlegen:
-  - **Was:** eine eigene Maschine und beliebig viele Dateien oder Ordner (bis 20). Eine Freigabe auf der Maschine ist nicht nötig. Gesperrt sind ganze Laufwerke, Systemordner,
+  - **Was:** eine eigene Maschine und beliebig viele Dateien oder Ordner (bis 20). Programmordner wie `C:\Program Files (x86)` gehen ab Agent 0.27.0. Gesperrt sind ganze Laufwerke, Systemordner,
     Schlüsselordner (`.ssh`, `.gnupg`, `.aws`) und der Ordner des Agents. `.env`, Schlüsseldateien, `.git` und `node_modules` bleiben weg, außer du schaltest **„Wirklich alles sichern“** ein –
     dann liegen Geheimnisse unverschlüsselt im Ziel.
+    **Systemordner freigeben:** **Maschinen** → Name der Maschine → Karte **Freigaben für Backups** → „Bearbeiten“, ein Ordner pro Zeile (z. B. `C:\Windows\System32\drivers\etc`; Besitzer der Maschine oder Admin).
+    Die Freigabe gilt nur zum Lesen; zurück kopierst du solche Dateien von Hand. Schlüsselordner und ganze Systemordner lassen sich nicht freigeben.
   - **Wohin:** ein Ordner auf derselben oder einer anderen Maschine. Bei einer anderen Maschine müssen beide online sein; die Daten laufen über den Server (höchstens 20 GB gleichzeitig, danach gelöscht).
   - **Wie:** **Versionen** (jeder Lauf ist ein Archiv, die letzten x bleiben) oder **Sync** (eine Kopie, die jeder Lauf überschreibt; übertragen wird nur Geändertes). Sync löscht im Ziel nie, braucht einen neuen oder leeren
     Ordner und lässt Verknüpfungen und leere Ordner aus. Lassen sich einzelne Dateien nicht lesen, gilt der Lauf als fehlgeschlagen und nennt sie; alle anderen sind trotzdem aktuell.

@@ -768,6 +768,10 @@ const MIGRATIONS: string[] = [
   -- „Maschine war aus“ stand bisher alle 6 Stunden als fehlgeschlagener Lauf in der Liste
   DELETE FROM project_backups WHERE status = 'failed' AND trigger_kind = 'schedule' AND error LIKE 'Geplantes Backup nicht gestartet: %';
   `,
+  // v36 – je Maschine freigegebene Systemordner, die als Backup-Quelle erlaubt sind
+  `
+  ALTER TABLE machines ADD COLUMN backup_released_json TEXT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

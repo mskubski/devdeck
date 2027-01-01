@@ -54,6 +54,7 @@ function mainTab(el, m, inv, reload) {
   const security = securityList(inv?.security);
 
   const fields = m.custom_fields ?? [];
+  const released = m.backup_released_paths ?? [];
   el.innerHTML = `
     ${noInv}
     <div class="grid cols-2">
@@ -100,9 +101,31 @@ function mainTab(el, m, inv, reload) {
       <div class="card"><div class="card-head"><h2>Eigene Felder</h2>${canEdit ? '<button class="btn ghost sm" id="btn-edit-fields">Bearbeiten</button>' : ''}</div>
         ${fields.length ? rows(fields.map((f) => [f.label, f.value || '–'])) : `<p class="muted text-sm">Noch keine eigenen Felder.${canEdit ? ' Mit „Bearbeiten“ lassen sich beliebige Angaben ergänzen (z. B. Standort, Zuständiger, Kaufdatum).' : ''}</p>`}
       </div>
+      <div class="card" id="backup-releases"><div class="card-head"><h2>Freigaben für Backups</h2>${canEdit ? `<button class="btn ghost sm" id="btn-edit-releases">${icon('edit', { size: 14 })}Bearbeiten</button>` : ''}</div>
+        ${released.length ? `<p>${released.map((p) => `<span class="badge accent mono">${esc(p)}</span>`).join(' ')}</p>` : '<p class="text-sm">Keine zusätzlichen Ordner freigegeben.</p>'}
+        <p class="muted text-sm">${m.platform === 'win32' ? 'Programmordner (C:\\Program Files, C:\\ProgramData) und alle normalen Ordner lassen sich ohne Eintrag sichern. Nötig ist eine Freigabe nur für Ordner in C:\\Windows.' : 'Normale Ordner lassen sich ohne Eintrag sichern. Nötig ist eine Freigabe nur für Systemordner wie /etc oder /usr.'}</p>
+      </div>
     </div>`;
 
   bindAutostart(el, reload);
+
+  $('#btn-edit-releases', el)?.addEventListener('click', async () => {
+    await formModal({
+      title: 'Freigaben für Backups',
+      submitLabel: 'Speichern',
+      bodyHtml: `
+        <label>Ein Ordner pro Zeile
+          <textarea name="paths" rows="6" spellcheck="false" placeholder="${m.platform === 'win32' ? 'C:\\Windows\\System32\\drivers\\etc' : '/etc/nginx'}">${esc(released.join('\n'))}</textarea>
+        </label>
+        <span class="muted text-sm">Gilt für den Ordner samt Unterordnern, nur zum Lesen und nur in „Nur Backup“-Projekten. Schlüsselordner (.ssh, .gnupg, .aws) und ganze Systemordner bleiben gesperrt. Als Zielordner sind Systemordner nie erlaubt.</span>`,
+      onSubmit: async (res) => {
+        await put(`/api/machines/${m.id}/backup-releases`, { paths: res.data.paths.split('\n').map((l) => l.trim()).filter(Boolean) });
+        closeModal();
+        toast('Freigaben gespeichert', 'success');
+        reload();
+      },
+    });
+  });
 
   $('#btn-edit-fields', el)?.addEventListener('click', async () => {
     await formModal({

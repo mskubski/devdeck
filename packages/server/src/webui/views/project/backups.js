@@ -159,7 +159,7 @@ export async function renderBackups(el, project) {
       </div>
       ${onlyBackup ? `<p class="text-sm muted">
         Sichert jede Datei und jeden Ordner deiner Maschinen in einen anderen Ordner oder auf eine andere Maschine – nach Zeitplan oder per „Jetzt sichern“.
-        <strong>Versionen</strong> behalten die letzten Stände als Archiv, <strong>Sync</strong> hält eine Kopie aktuell. Gesperrt sind nur System- und Schlüsselordner (z. B. Windows, .ssh) und ganze Laufwerke.
+        <strong>Versionen</strong> behalten die letzten Stände als Archiv, <strong>Sync</strong> hält eine Kopie aktuell. Gesperrt sind nur Schlüsselordner (z. B. .ssh), ganze Laufwerke und Systemordner (z. B. C:\\Windows); einzelne Systemordner gibst du auf der Seite der Maschine unter „Freigaben für Backups“ frei.
       </p>
       <p class="text-sm muted">
         <strong>Zurückholen:</strong> Versionen auf derselben Maschine per „Restore …“ (nur Projekt-Owner). Bei Sync und bei einem Ziel auf einer anderen Maschine kopierst du die Dateien von Hand aus dem Zielordner zurück.

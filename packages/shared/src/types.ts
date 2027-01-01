@@ -370,6 +370,8 @@ export interface MachineDetailDto extends MachineDto {
   inventory: MachineInventory | null;
   inventory_at: string | null;
   custom_fields: MachineCustomField[];
+  /** Freigegebene Systemordner, die als Backup-Quelle erlaubt sind */
+  backup_released_paths: string[];
 }
 
 export type WorkspaceStatus =

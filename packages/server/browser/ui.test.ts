@@ -171,6 +171,19 @@ describe('Web-UI im Browser', () => {
     expect(await page.inputValue('#path-form [name=target_machine_id]')).toBe(b.machineId);
     await page.click('#path-cancel');
 
+    // Systemordner auf der Maschinenseite freigeben
+    const projectHash = page.url().split('#')[1]!;
+    await page.goto(`${srv.base}/#/machines/${a.machineId}`);
+    await page.click('#btn-edit-releases');
+    await page.fill('.modal [name=paths]', '/etc/nginx\n/etc/cups');
+    await shot('freigaben-dialog');
+    await page.click('.modal [type=submit]');
+    await page.locator('#backup-releases .badge', { hasText: '/etc/cups' }).waitFor();
+    await page.locator('#backup-releases').scrollIntoViewIfNeeded();
+    await shot('freigaben');
+    await page.goto(`${srv.base}/#${projectHash}`);
+    await loaded('Projekt');
+
     await page.setViewportSize({ width: 390, height: 900 });
     for (const hash of [page.url().split('#')[1], '/projects', '/dashboard']) {
       await page.goto(`${srv.base}/#${hash}`);

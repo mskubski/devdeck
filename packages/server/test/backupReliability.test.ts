@@ -166,6 +166,7 @@ describe('Verlässliche Projekt-Backups', () => {
     add('weg', 'Geplantes Backup nicht gestartet: Maschine „pc“ ist nicht online');
     add('bleibt', 'Quelle fehlt');
     for (const c of ['target_used', 'waiting_since', 'waiting_reason', 'retry_count']) db.exec(`ALTER TABLE backup_jobs DROP COLUMN ${c}`);
+    db.exec('ALTER TABLE machines DROP COLUMN backup_released_json'); // v36 läuft danach auch wieder
     db.exec('PRAGMA user_version = 34');
     migrate(db);
     expect(db.get('SELECT target_used, waiting_since, retry_count FROM backup_jobs')).toMatchObject({ target_used: 1, waiting_since: null, retry_count: 0 });

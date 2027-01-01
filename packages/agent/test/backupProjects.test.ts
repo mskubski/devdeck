@@ -7,7 +7,7 @@ import { startTestServer, TEST_ADMIN, type TestServer } from '../../server/test/
 import { ServerClient } from '../src/client.js';
 import { activeConfigFile, setActiveConfigPath, type AgentConfig } from '../src/config.js';
 import { listFiles, run } from '../src/backup/fsutil.js';
-import { agentDir, resolveSourcePath } from '../src/backup/paths.js';
+import { agentDir, resolveSourcePath, withReleasedPaths } from '../src/backup/paths.js';
 import { tarProgram } from '../src/tar.js';
 import { runBackupJob } from '../src/backup/run.js';
 import { collectSources, packChanged, Problems, syncLocal, SYNC_MARKER, unpackInto } from '../src/backup/sync.js';
@@ -97,10 +97,20 @@ describe('Sync auf einer Maschine', () => {
     expect(read(elsewhere, 'a.txt')).toBe('original');
   });
 
+  it('liest Systemordner nur mit Freigabe aus dem Auftrag', () => {
+    const win = process.platform === 'win32';
+    const dir = win ? 'C:\\Windows\\System32\\drivers\\etc' : '/usr/bin';
+    expect(() => resolveSourcePath({ path: dir })).toThrow(/gesperrten Systemordner/);
+    const [s] = withReleasedPaths([source(dir)], [dir, 7]);
+    expect(resolveSourcePath(s!.config).toLowerCase()).toBe(fs.realpathSync(dir).toLowerCase());
+    const [whole] = withReleasedPaths([source(dir)], [win ? 'C:\\Windows' : '/usr']);
+    expect(() => resolveSourcePath(whole!.config)).toThrow(/gesperrten Systemordner/);
+  });
+
   it('sperrt Schlüssel- und Agent-Ordner', () => {
-    expect(() => resolveSourcePath(path.join(docs, '.ssh'))).toThrow(/gesperrt/);
-    expect(() => resolveSourcePath(agentDir())).toThrow(/Agent/);
-    expect(() => resolveSourcePath(path.join(tmp, 'fehlt'))).toThrow(/nicht gefunden/);
+    expect(() => resolveSourcePath({ path: path.join(docs, '.ssh') })).toThrow(/gesperrt/);
+    expect(() => resolveSourcePath({ path: agentDir() })).toThrow(/Agent/);
+    expect(() => resolveSourcePath({ path: path.join(tmp, 'fehlt') })).toThrow(/nicht gefunden/);
   });
 });
 

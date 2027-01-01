@@ -6,7 +6,9 @@ import {
   BACKUP_TARGET_MISSING,
   RESTORE_CONFIRM_PHRASE,
   agentSupportsAction,
+  backupReleaseProblem,
   backupSourceProblem,
+  isLockedPath,
   isBackupDue,
   isPathWithin,
   nextScheduledRun,
@@ -123,17 +125,41 @@ function loadMachine(ctx: AppContext, machineId: string): MachineRecord {
 }
 
 /** Die Maschine muss online sein und ein Agent-Release mit Backup-Funktionen haben. */
-function assertMachineReady(machine: MachineRecord, action: 'backup.run' | 'backup.scan' | 'backup.restore' | 'backup.detect' | 'backup.receive', needOnline: boolean): void {
+function assertMachineReady(machine: MachineRecord, action: 'backup.run' | 'backup.scan' | 'backup.restore' | 'backup.detect' | 'backup.receive' | 'backup.released_paths', needOnline: boolean): void {
   if (!agentSupportsAction(machine.agent_version, action)) {
     throw new AppError(
       'VALIDATION',
-      `Der Agent auf „${machine.name}“ (Version ${machine.agent_version ?? 'unbekannt'}) kennt ${action === 'backup.receive' ? 'diese Art von Backup' : 'die Backup-Funktionen'} noch nicht. ` +
+      `Der Agent auf „${machine.name}“ (Version ${machine.agent_version ?? 'unbekannt'}) kennt ${action === 'backup.receive' ? 'diese Art von Backup' : action === 'backup.released_paths' ? 'Backups aus Programm- und freigegebenen Ordnern' : 'die Backup-Funktionen'} noch nicht. ` +
         'Bitte zuerst aktualisieren: System → „Server aktualisieren“ (mit „Agents mit aktualisieren“) oder Maschinen → „Agent updaten“.',
     );
   }
   if (needOnline && machine.agent_status !== 'online') {
     throw new AppError('AGENT_OFFLINE', `Maschine „${machine.name}“ ist nicht online`);
   }
+}
+
+/** Freigegebene Systemordner einer Maschine (nur als Quelle in „Nur Backup“-Projekten). */
+export const releasedPaths = (ctx: AppContext, machineId: string): string[] =>
+  parse<string[]>(ctx.db.get<{ j: string | null }>('SELECT backup_released_json AS j FROM machines WHERE id = ?', machineId)?.j ?? null, []);
+
+/** Liste der Freigaben prüfen und vereinheitlichen. */
+export function normalizeReleasedPaths(platform: string, input: unknown): string[] {
+  if (!Array.isArray(input) || input.length > 30) throw new AppError('VALIDATION', 'paths muss eine Liste mit höchstens 30 Ordnern sein');
+  const out = new Map<string, string>();
+  for (const raw of input) {
+    if (typeof raw !== 'string' || raw.length > 500) throw new AppError('VALIDATION', 'Ungültiger Ordner');
+    const dir = raw.trim();
+    if (!dir) continue;
+    const problem = backupReleaseProblem(platform, dir);
+    if (problem) throw new AppError('VALIDATION', problem);
+    out.set(folderKey(platform, dir), pathFor(platform).resolve(dir));
+  }
+  return [...out.values()];
+}
+
+/** Ältere Agents sperren Programm- und Systemordner noch fest. */
+function assertLockedSourcesSupported(machine: MachineRecord, sources: BackupSource[]): void {
+  if (sources.some((s) => s.kind === 'path' && isLockedPath(machine.platform, String(s.config.path)))) assertMachineReady(machine, 'backup.released_paths', false);
 }
 
 function validateTargetDir(machine: MachineRecord, dir: unknown): string {
@@ -198,11 +224,12 @@ function assertPlanAllowed(ctx: AppContext, projectId: string, plan: JobPlan, ac
   assertMachineOwned(ctx, storage.id, actor);
   assertMachineReady(machine, 'backup.receive', false);
   assertMachineReady(storage, 'backup.receive', false);
+  const released = releasedPaths(ctx, machine.id);
   const names = new Set<string>();
   for (const s of sources) {
     if (s.kind !== 'path') throw new AppError('VALIDATION', '„Nur Backup“-Projekte sichern Dateien und Ordner – andere Quellen gehören in ein Coding-Projekt');
     const file = String(s.config.path);
-    const problem = backupSourceProblem(machine.platform, file);
+    const problem = backupSourceProblem(machine.platform, file, released);
     if (problem) throw new AppError('VALIDATION', problem);
     if (storage.id === machine.id && (isPathWithin(machine.platform, file, plan.targetDir) || (plan.mode === 'sync' && isPathWithin(machine.platform, plan.targetDir, file)))) {
       throw new AppError('VALIDATION', `Quelle „${file}“ und Zielordner liegen ineinander – bitte einen anderen Zielordner wählen`);
@@ -211,6 +238,7 @@ function assertPlanAllowed(ctx: AppContext, projectId: string, plan: JobPlan, ac
     if (plan.mode === 'sync' && names.has(root)) throw new AppError('VALIDATION', `Zwei Quellen heißen „${root}“ – bei Sync bitte ein eigenes Backup je Quelle anlegen`);
     names.add(root);
   }
+  assertLockedSourcesSupported(machine, sources);
   const target = plan.mode === 'sync' ? syncTargetProblem(storage.platform, plan.targetDir) : null;
   if (target) throw new AppError('VALIDATION', target);
 }
@@ -320,6 +348,7 @@ export function startRun(ctx: AppContext, job: JobRow, trigger: 'manual' | 'sche
   const machine = loadMachine(ctx, job.machine_id);
   const plain = job.mode === 'versions' && !job.target_machine_id && !parse<BackupSource[]>(job.sources_json, []).some((s) => s.kind === 'path');
   assertMachineReady(machine, plain ? 'backup.run' : 'backup.receive', true);
+  assertLockedSourcesSupported(machine, parse<BackupSource[]>(job.sources_json, []));
   if (job.target_machine_id) assertMachineReady(loadMachine(ctx, job.target_machine_id), 'backup.receive', true);
   if (activeRun(ctx, job.id)) throw new AppError('CONFLICT', 'Für diesen Job läuft bereits ein Backup oder Restore');
   const runId = randomUUID();
@@ -344,6 +373,7 @@ export function startRun(ctx: AppContext, job: JobRow, trigger: 'manual' | 'sche
       target_dir: job.target_dir,
       target_known: job.target_used === 1,
       sources: parse(job.sources_json, []),
+      released_paths: releasedPaths(ctx, machine.id),
       retention: parse(job.retention_json, {}),
       ...(job.mode === 'sync' ? { mode: job.mode } : {}),
       trigger,
@@ -388,6 +418,9 @@ export function startRestore(ctx: AppContext, req: RestoreRequest): string {
   assertMachineReady(machine, 'backup.restore', true);
   if (activeRun(ctx, job.id)) throw new AppError('CONFLICT', 'Für diesen Job läuft bereits ein Backup oder Restore');
   const sources = parse<BackupSource[]>(job.sources_json, []);
+  // Freigaben gelten nur zum Lesen: In Systemordner schreibt DevDeck nie zurück
+  const readOnly = sources.find((s) => s.kind === 'path' && req.sourceIds.includes(s.id) && backupSourceProblem(machine.platform, String(s.config.path)));
+  if (readOnly) throw new AppError('CONFLICT', `„${String(readOnly.config.path)}“ ist ein Systemordner – bitte die Dateien von Hand aus dem Backup zurückkopieren`);
   const known = new Set(sources.map((s) => s.id));
   for (const id of req.sourceIds) if (!known.has(id)) throw new AppError('VALIDATION', `Unbekannte Quelle: ${id}`);
 

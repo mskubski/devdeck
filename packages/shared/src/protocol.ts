@@ -33,7 +33,7 @@ export const AGENT_ACTIONS = [
 ] as const;
 
 /** Aktuelle Agent-Version; ältere Agenten kennen neuere Aktionen nicht und gelten als veraltet. */
-export const CURRENT_AGENT_VERSION = '0.26.0';
+export const CURRENT_AGENT_VERSION = '0.27.0';
 
 function versionParts(v: string): number[] {
   return v.split('.').map((p) => Number.parseInt(p, 10) || 0);
@@ -83,6 +83,8 @@ export const MIN_AGENT_VERSION_FOR_ACTION: Partial<Record<string, string>> = {
   'env.refresh': '0.24.0',
   // Nur-Backup-Projekte: beliebige Dateien/Ordner, Sync, direkt auf eine andere Maschine
   'backup.receive': '0.25.0',
+  // keine Aktion: Quellen in Programm- und freigegebenen Systemordnern
+  'backup.released_paths': '0.27.0',
 };
 
 export function agentSupportsAction(version: string | null | undefined, action: string): boolean {

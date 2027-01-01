@@ -7,7 +7,7 @@ import { ALWAYS_EXCLUDED } from './fsutil.js';
 
 /**
  * Quellen in „Nur Backup“-Projekten (`kind: 'path'`): beliebige Dateien und Ordner, auch außerhalb des Workspace-Roots.
- * System- und Schlüsselordner sowie der eigene Ordner des Agents bleiben gesperrt – hier geprüft, nicht nur auf dem Server.
+ * Nicht freigegebene Systemordner, Schlüsselordner sowie der eigene Ordner des Agents bleiben gesperrt – hier geprüft, nicht nur auf dem Server.
  */
 
 /** Ordner des Agents mit Maschinen-Token; darin liegt auch der Zwischenspeicher für Übertragungen. */
@@ -22,16 +22,25 @@ function realOrSelf(p: string): string {
   }
 }
 
-function assertAllowed(candidate: string): void {
-  const problem = backupSourceProblem(process.platform, candidate);
+function assertAllowed(candidate: string, released: string[] = []): void {
+  const problem = backupSourceProblem(process.platform, candidate, released);
   if (problem) throw new AppError('FORBIDDEN', problem);
   if (isPathWithin(process.platform, agentDir(), candidate)) throw new AppError('FORBIDDEN', 'Der Ordner des DevDeck-Agents wird nicht gesichert');
 }
 
+/** Freigaben der Maschine aus dem Auftrag an die Pfad-Quellen hängen (`normalizeBackupSources` lässt fremde Felder weg). */
+export function withReleasedPaths(sources: BackupSource[], released: unknown): BackupSource[] {
+  const list = Array.isArray(released) ? released.filter((x): x is string => typeof x === 'string') : [];
+  return list.length === 0 ? sources : sources.map((s) => (s.kind === 'path' ? { ...s, config: { ...s.config, released: list } } : s));
+}
+
 /** Prüft eine Quelle samt Verknüpfungen im Pfad und liefert den echten Pfad. */
-export function resolveSourcePath(raw: unknown): string {
+export function resolveSourcePath(config: Record<string, unknown>): string {
+  const raw = config.path;
+  // Auch der echte Ort zählt: /etc zeigt unter macOS auf /private/etc
+  const released = ((config.released as string[] | undefined) ?? []).flatMap((d) => [d, realOrSelf(d)]);
   if (typeof raw !== 'string') throw new AppError('VALIDATION', 'Pfad der Quelle fehlt');
-  assertAllowed(raw);
+  assertAllowed(raw, released);
   let real: string;
   try {
     real = fs.realpathSync(raw);
@@ -39,7 +48,7 @@ export function resolveSourcePath(raw: unknown): string {
     const denied = ['EACCES', 'EPERM'].includes((err as NodeJS.ErrnoException).code ?? '');
     throw new AppError(denied ? 'FORBIDDEN' : 'NOT_FOUND', denied ? `Kein Zugriff auf ${raw} – der Agent läuft unter einem Benutzer ohne Leserecht` : `Datei oder Ordner nicht gefunden: ${raw}`);
   }
-  assertAllowed(real);
+  assertAllowed(real, released);
   return real;
 }
 

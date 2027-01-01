@@ -162,7 +162,7 @@ export async function createBackup(options: RunOptions, reporter: Reporter): Pro
   const exclusions = new Map<string, PathExclusions>();
   for (const s of enabled) {
     if (s.kind === 'path') {
-      const real = resolveSourcePath(s.config.path);
+      const real = resolveSourcePath(s.config);
       const ex = exclusionsFor(s, real);
       assertHasContent(s, real, ex);
       if (isPathWithin(process.platform, real, targetDir) && !isPathWithin(process.platform, agentDir(), targetDir)) {

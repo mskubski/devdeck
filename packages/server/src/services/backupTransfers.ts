@@ -4,7 +4,7 @@ import { AppError, MAX_SYNC_PROBLEMS, isReplicableBundleName, isSafeTransferPath
 import type { AppContext } from '../context.js';
 import type { MachineRecord } from '../auth/middleware.js';
 import { stagingInvalidate, stagingRoot, verifyStaged } from './backupReplicas.js';
-import { finishSyncRun, type JobRow } from './projectBackups.js';
+import { finishSyncRun, releasedPaths, type JobRow } from './projectBackups.js';
 import { enqueueCommand } from './provisioning.js';
 
 /**
@@ -75,7 +75,7 @@ function enqueueStep(ctx: AppContext, job: JobRow, row: Pick<TransferRow, 'run_i
     job_id: job.id, run_id: row.run_id, mode: job.mode, trigger, cursor: row.cursor,
     retention: JSON.parse(job.retention_json) as unknown,
     ...(send
-      ? { transfer: true, sources: JSON.parse(job.sources_json) as unknown }
+      ? { transfer: true, sources: JSON.parse(job.sources_json) as unknown, released_paths: releasedPaths(ctx, job.machine_id) }
       : { step: row.phase, target_dir: job.target_dir, target_known: job.target_used === 1, bundle: row.bundle }),
   };
   enqueueCommand(ctx.db, {
